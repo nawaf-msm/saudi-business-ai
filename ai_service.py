@@ -31,8 +31,11 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Protocol, runtime_checkable
 
-CATEGORIES = ("Telecommunications", "Maintenance", "Construction", "Automation", "Other")
-URGENCY_LEVELS = ("High", "Normal", "Low")
+CATEGORIES = ("Telecommunications", "Maintenance", "Construction", "Automation",
+              "Technical Support", "Security & Surveillance", "Billing",
+              "Networking", "Other")
+# Critical = complete outage that stops work entirely (see prompt rules).
+URGENCY_LEVELS = ("Critical", "High", "Normal", "Low")
 
 # --------------------------------------------------------------------------
 # Language detection
@@ -78,10 +81,23 @@ _INDUSTRY_KEYWORDS = {
     "Education": ["school", "university", "education", "مدرسة", "جامعة", "تعليم", "学校", "大学"],
 }
 
+# Order matters for the keyword fallback: specific domains (surveillance,
+# billing) are checked before generic ones (construction/installation), so
+# "تركيب كاميرات مراقبة" is Security & Surveillance, not Construction.
 _CATEGORY_KEYWORDS = {
+    "Security & Surveillance": ["cctv", "surveillance camera", "security camera", "camera",
+                                 "كاميرا", "كاميرات", "مراقبة", "غرفة تحكم", "نظام حماية",
+                                 "摄像头", "监控", "安防"],
+    "Billing": ["billing", "invoice", "bill amount", "فاتورة", "فواتير", "مبلغ الفاتورة",
+                "账单", "发票", "费用"],
     "Telecommunications": ["fiber", "fibre", "ftth", "internet", "network", "router", "5g", "telecom",
-                            "شبكة", "اتصالات", "ألياف", "فايبر", "إنترنت", "راوتر", "برج",
+                            "شبكة", "اتصالات", "ألياف", "فايبر", "إنترنت", "الانترنت", "النت ",
+                            "يفصل", "راوتر", "برج",
                             "网络", "通信", "光纤", "路由器", "互联网"],
+    "Networking": ["switch", "vlan", "ospf", "routing", "lan ", "wan ", "سويتش",
+                   "محول شبكة", "交换机", "路由"],
+    "Technical Support": ["technical support", "help desk", "helpdesk", "دعم فني",
+                           "مساعدة تقنية", "技术支持"],
     "Maintenance": ["maintenance", "repair", "fix", "صيانة", "عطل", "بلاغ", "إصلاح", "维修", "故障", "维护"],
     "Construction": ["contract", "construction", "install", "مقاولات", "مشروع", "تنفيذ", "تمديد", "تركيب",
                      "施工", "建筑", "安装", "工程"],
@@ -90,8 +106,19 @@ _CATEGORY_KEYWORDS = {
 }
 
 _URGENT_WORDS = ["urgent", "asap", "outage", "down", "emergency", "immediately", "critical",
-                 "عاجل", "طارئ", "انقطاع", "متوقف", "توقف", "فوراً", "فورا",
+                 "عاجل", "طارئ", "انقطاع", "ينقطع", "يفصل", "كل شوي", "متوقف", "توقف", "فوراً", "فورا",
                  "紧急", "停机", "中断", "立即", "故障停机"]
+# Critical: a complete outage that stops work -- either an explicit phrase,
+# or an outage word combined with work being unable to continue.
+_CRITICAL_PHRASES = ["total outage", "complete outage", "completely down", "work has stopped",
+                     "all staff cannot work", "توقف كامل", "متوقف تماماً", "متوقف تماما",
+                     "توقف العمل", "العمل متوقف", "الشغل واقف", "واقف الشغل",
+                     "全面停机", "完全中断", "无法工作"]
+_WORK_STOPPED_WORDS = ["cannot work", "can't work", "unable to work", "work stopped",
+                       "لا يستطيعون العمل", "لا يستطيع العمل", "ما يقدرون يشتغلون",
+                       "ما نقدر نشتغل", "مو قادرين نشتغل", "无法工作", "不能工作"]
+_OUTAGE_WORDS = ["outage", "down", "انقطاع", "ينقطع", "يفصل", "متوقف", "توقف",
+                 "中断", "停机"]
 _LOW_WORDS = ["whenever", "no rush", "later", "next month", "inquiry only",
               "بدون عجلة", "لاحقاً", "لاحقا", "استفسار فقط", "不急", "以后", "只是咨询"]
 _LOCATION_WORDS = ["riyadh", "jeddah", "khobar", "dammam", "الرياض", "جدة", "الخبر", "الدمام",
@@ -104,6 +131,96 @@ def _first_match(patterns, text):
         if m:
             return m.group(1).strip(" .،,")
     return ""
+
+
+def _classify_keywords(text: str) -> tuple[str, list[str]]:
+    """Keyword category for *text* (fallback only, never presented as AI)."""
+    lower = (text or "").lower()
+    for label, keywords in _CATEGORY_KEYWORDS.items():
+        hits = [k for k in keywords if k in lower]
+        if hits:
+            return label, hits
+    return "Other", []
+
+
+# --- missing_information policy -------------------------------------------
+# Required information depends on the request type; email and industry are
+# NEVER mandatory.  Location is required only for on-site work, company
+# only for project/quotation work.
+_ONSITE_CATEGORIES = {"Telecommunications", "Networking", "Maintenance",
+                      "Construction", "Security & Surveillance", "Technical Support"}
+_COMPANY_REQUIRED_CATEGORIES = {"Construction", "Security & Surveillance", "Automation"}
+_QUOTE_WORDS = ["quotation", "quote", "عرض سعر", "تسعيرة", "报价"]
+# Codes that must never be reported missing (not mandatory for any request).
+_NEVER_MISSING = {"industry", "sector", "email", "contact_email", "e_mail"}
+_MISSING_ALIASES = {
+    "name": "customer_name", "customer name": "customer_name",
+    "phone": "contact_information", "contact_phone": "contact_information",
+    "mobile": "contact_information", "contact": "contact_information",
+    "company_name": "company", "city": "location", "address": "location",
+    "details": "problem_details", "description": "problem_details",
+    "problem": "problem_details", "service": "requested_service",
+}
+
+
+def _has_location(text: str) -> bool:
+    lower = (text or "").lower()
+    return any(w in lower for w in _LOCATION_WORDS)
+
+
+def _required_missing(extracted: dict, message: str, service: str,
+                      category: str) -> list[str]:
+    """Deterministic required-but-absent fields for this request type."""
+    contact = extracted.get("contact_information") or {}
+    missing: list[str] = []
+    if not (extracted.get("customer_name") or "").strip():
+        missing.append("customer_name")
+    if not (contact.get("phone") or "").strip() and not (contact.get("email") or "").strip():
+        missing.append("contact_information")
+    text = f"{service} {message}"
+    if category in _COMPANY_REQUIRED_CATEGORIES or any(w in text.lower() for w in _QUOTE_WORDS):
+        if not (extracted.get("company") or "").strip():
+            missing.append("company")
+    if category in _ONSITE_CATEGORIES and not _has_location(text):
+        missing.append("location")
+    if len((message or "").strip()) < 15:
+        missing.append("problem_details")
+    return missing
+
+
+def _sanitize_missing(codes: Any, extracted: dict, message: str, service: str,
+                      category: str) -> list[str]:
+    """Validate model-reported missing codes against extracted data.
+
+    A field that was actually extracted is never reported missing (the
+    Logistics-industry contradiction), email/industry are never mandatory,
+    and genuinely required fields the model omitted are added back.
+    """
+    contact = extracted.get("contact_information") or {}
+    present = {
+        "customer_name": bool((extracted.get("customer_name") or "").strip()),
+        "company": bool((extracted.get("company") or "").strip()),
+        "contact_information": bool((contact.get("phone") or "").strip()
+                                     or (contact.get("email") or "").strip()),
+        "location": _has_location(f"{service} {message}"),
+        "problem_details": len((message or "").strip()) >= 15,
+        "requested_service": bool((extracted.get("requested_service") or "").strip()),
+    }
+    result: list[str] = []
+    if isinstance(codes, list):
+        for raw in codes:
+            code = str(raw).strip().lower()
+            code = _MISSING_ALIASES.get(code, code)
+            if not code or code in _NEVER_MISSING:
+                continue
+            if present.get(code):
+                continue  # extracted already -- not missing
+            if code not in result:
+                result.append(code)
+    for code in _required_missing(extracted, message, service, category):
+        if code not in result:
+            result.append(code)
+    return result
 
 
 def extract_information(message: str, name: str = "", phone: str = "",
@@ -122,31 +239,30 @@ def extract_information(message: str, name: str = "", phone: str = "",
     contact_email = email_match.group(0) if email_match else ""
     company_name = (company or "").strip() or _first_match(_COMPANY_PATTERNS, message)
 
-    missing: list[str] = []
-    if not customer_name:
-        missing.append("customer_name")
-    if not contact_phone and not contact_email:
-        missing.append("contact_information")
-    if not company_name:
-        missing.append("company")
-    if not any(w in lower for w in _LOCATION_WORDS):
-        missing.append("location")
-    if len((message or "").strip()) < 15:
-        missing.append("problem_details")
-
-    return {
+    extracted = {
         "customer_name": customer_name,
         "contact_information": {"phone": contact_phone, "email": contact_email},
         "company": company_name,
         "requested_service": (service or "").strip(),
         "industry": industry,
         "problem_description": (message or "").strip() or (service or "").strip(),
-        "missing_information": missing,
+        "missing_information": [],
     }
+    category, _ = _classify_keywords(text)
+    extracted["missing_information"] = _required_missing(
+        extracted, message, service, category)
+    return extracted
 
 
 def _urgency(text: str) -> tuple[str, str]:
     lower = (text or "").lower()
+    hits = [w for w in _CRITICAL_PHRASES if w in lower]
+    if hits:
+        return "Critical", hits[0]
+    outage = [w for w in _OUTAGE_WORDS if w in lower]
+    stopped = [w for w in _WORK_STOPPED_WORDS if w in lower]
+    if outage and stopped:
+        return "Critical", f"{outage[0]} + {stopped[0]}"
     hits = [w for w in _URGENT_WORDS if w in lower]
     if hits:
         return "High", hits[0]
@@ -160,15 +276,16 @@ _TEXT = {
     "ar": {
         "cat_expl": "صُنّف الطلب ضمن {category} لوجود مؤشرات مرتبطة بهذا المجال في نص الطلب: {hits}.",
         "cat_expl_none": "لم تظهر مؤشرات كافية لتصنيف أدق، فصُنّف الطلب ضمن {category} لمراجعته يدوياً.",
+        "urg_critical": "أولوية حرجة: توقف كامل يوقف العمل ({hit}).",
         "urg_high": "أولوية عالية لأن الطلب يتضمن مؤشر عجلة: «{hit}».",
         "urg_low": "أولوية منخفضة لأن العميل أشار إلى عدم العجلة: «{hit}».",
         "urg_normal": "أولوية عادية: لا توجد مؤشرات عجلة أو توقف في الطلب.",
-        "draft": ("السلام عليكم {name}،\nنشكركم على تواصلكم معنا.\n"
+        "draft": ("السلام عليكم {name}، يعطيكم العافية على تواصلكم.\n"
                   "استلمنا طلبكم بخصوص: {service}. {urgency_line}\n"
                   "{missing_line}مع التحية،\nفريق Saudi Business AI"),
-        "draft_urgent": "ونظراً لأولوية طلبكم، سيعمل فريقنا على مراجعته بشكل عاجل.",
-        "draft_normal": "سيقوم فريقنا بمراجعة طلبكم والتواصل معكم بالتحديثات.",
-        "draft_missing": "ولخدمتكم بشكل أفضل، نرجو تزويدنا بما يلي: {missing}.\n",
+        "draft_urgent": "سيتم تحويل طلبكم للفريق المختص لمراجعته بأولوية، وسنتواصل معكم عند توفر التحديث.",
+        "draft_normal": "سيتم تحويل طلبكم للفريق المختص لمراجعته، وسنتواصل معكم عند توفر التحديث.",
+        "draft_missing": "ولإكمال طلبكم، نرجو تزويدنا بما يلي: {missing}.\n",
         "missing_labels": {"customer_name": "الاسم", "contact_information": "وسيلة التواصل",
                            "company": "اسم الشركة", "location": "المدينة أو الموقع",
                            "problem_details": "تفاصيل إضافية عن المشكلة"},
@@ -177,14 +294,15 @@ _TEXT = {
     "en": {
         "cat_expl": "Classified as {category} because the request contains related indicators: {hits}.",
         "cat_expl_none": "No strong indicators were found, so the request was classified as {category} for manual review.",
+        "urg_critical": "Critical urgency: a complete outage is stopping work ({hit}).",
         "urg_high": "High urgency because the request contains an urgency indicator: \"{hit}\".",
         "urg_low": "Low urgency because the customer indicated there is no rush: \"{hit}\".",
         "urg_normal": "Normal urgency: no outage or urgency indicators in the request.",
         "draft": ("Hello {name},\nThank you for contacting us.\n"
                   "We received your request regarding: {service}. {urgency_line}\n"
                   "{missing_line}Best regards,\nSaudi Business AI Team"),
-        "draft_urgent": "Given its priority, our team will review it urgently.",
-        "draft_normal": "Our team will review your request and contact you with updates.",
+        "draft_urgent": "Your request will be forwarded to the specialist team for priority review, and we will contact you when an update is available.",
+        "draft_normal": "Your request will be forwarded to the specialist team for review, and we will contact you when an update is available.",
         "draft_missing": "To serve you better, please share: {missing}.\n",
         "missing_labels": {"customer_name": "your name", "contact_information": "contact details",
                            "company": "company name", "location": "city or location",
@@ -194,14 +312,15 @@ _TEXT = {
     "zh": {
         "cat_expl": "该请求被归类为 {category}，因为请求中包含相关指标：{hits}。",
         "cat_expl_none": "未发现足够强的指标，因此该请求被归类为 {category}，以便人工审核。",
+        "urg_critical": "紧急程度严重：完全中断导致工作停止（{hit}）。",
         "urg_high": "紧急程度高，因为请求中包含紧急指标：“{hit}”。",
         "urg_low": "紧急程度低，因为客户表示不急：“{hit}”。",
         "urg_normal": "紧急程度正常：请求中没有中断或紧急指标。",
         "draft": ("您好 {name}，\n感谢您与我们联系。\n"
                   "我们已收到您关于“{service}”的请求。{urgency_line}\n"
                   "{missing_line}此致，\nSaudi Business AI 团队"),
-        "draft_urgent": "鉴于其优先级，我们的团队将紧急处理。",
-        "draft_normal": "我们的团队将审核您的请求并与您联系告知进展。",
+        "draft_urgent": "您的请求将转交专业团队优先审核，有最新进展时我们会与您联系。",
+        "draft_normal": "您的请求将转交专业团队审核，有最新进展时我们会与您联系。",
         "draft_missing": "为更好地为您服务，请提供：{missing}。\n",
         "missing_labels": {"customer_name": "您的姓名", "contact_information": "联系方式",
                            "company": "公司名称", "location": "城市或地点",
@@ -221,15 +340,105 @@ def _draft(language: str, extracted: dict, urgency: str) -> str:
     return t["draft"].format(
         name=extracted.get("customer_name") or ("عميلنا العزيز" if language == "ar" else "there" if language == "en" else "客户"),
         service=extracted.get("requested_service") or extracted.get("problem_description") or "-",
-        urgency_line=t["draft_urgent"] if urgency == "High" else t["draft_normal"],
+        urgency_line=t["draft_urgent"] if urgency in ("Critical", "High") else t["draft_normal"],
         missing_line=missing_line,
     )
 
 
+# Draft replies must never claim work was done or promise an outcome that
+# has not happened.  A model draft containing any of these is replaced by
+# the safe template draft.
+_FORBIDDEN_RESPONSE_PHRASES = [
+    "تم حل", "حُلّت", "حلت المشكلة", "حلينا", "تم إصلاح", "أصلحنا", "بدأنا",
+    "بدأ الفريق", "راجعنا", "تمت مراجعة", "جارٍ العمل على حل", "نعمل الآن على",
+    "سيتم الحل اليوم", "نضمن لكم", "نضمن الحل",
+    "has been resolved", "we have fixed", "we fixed", "we have started",
+    "our team has reviewed", "we reviewed", "we guarantee",
+    "已解决", "已修复", "我们已开始", "已审核",
+]
+
+
+def _safe_response(suggested: Any, language: str, extracted: dict, urgency: str) -> str:
+    if not isinstance(suggested, str) or not suggested.strip():
+        return _draft(language, extracted, urgency)
+    lower = suggested.lower()
+    if any(phrase.lower() in lower for phrase in _FORBIDDEN_RESPONSE_PHRASES):
+        return _draft(language, extracted, urgency)
+    return suggested.strip()
+
+
+def _make_task(category: str, description: str, urgency: str) -> dict[str, Any]:
+    if category not in CATEGORIES:
+        category = "Other"
+    if urgency not in URGENCY_LEVELS:
+        urgency = "Normal"
+    return {"category": category, "description": (description or "").strip(),
+            "urgency": urgency, "priority": urgency}
+
+
+def _parse_tasks(parsed: dict, *, category: str, urgency: str,
+                 extracted: dict, message: str) -> list[dict[str, Any]]:
+    """Validate model tasks; fall back to one task from the whole request."""
+    tasks: list[dict[str, Any]] = []
+    raw = parsed.get("tasks")
+    if isinstance(raw, list):
+        for item in raw[:10]:
+            if not isinstance(item, dict):
+                continue
+            description = str(item.get("description") or "").strip()
+            if not description:
+                continue
+            task_urgency = item.get("urgency_level") or item.get("urgency") \
+                or item.get("priority") or urgency
+            tasks.append(_make_task(str(item.get("category") or "Other"),
+                                    description, str(task_urgency)))
+    if not tasks:
+        tasks = [_make_task(category,
+                            extracted.get("problem_description") or message, urgency)]
+    return tasks
+
+
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[.。؛;!؟?\n،,，]+|\s*(?:وبرضو|وبرضه|وأيضاً|وأيضا|وكذلك|and also|另外|同时|还有)\s*")
+
+
+def _fallback_tasks(message: str, service: str, urgency: str) -> list[dict[str, Any]]:
+    """Keyword multi-intent split (fallback only, not AI).
+
+    Each clause of the message is classified separately so e.g. an
+    internet outage plus a billing question become two tasks.
+    """
+    tasks: list[dict[str, Any]] = []
+    seen: dict[str, dict[str, Any]] = {}
+    for clause in _CLAUSE_SPLIT_RE.split(message or ""):
+        clause = (clause or "").strip(" ،,")
+        if len(clause) < 4:
+            continue
+        category, hits = _classify_keywords(clause)
+        if not hits:
+            continue
+        clause_urgency, _ = _urgency(clause)
+        if category in seen:
+            seen[category]["description"] += f"؛ {clause}"
+            continue
+        task = _make_task(category, clause, clause_urgency)
+        seen[category] = task
+        tasks.append(task)
+    if not tasks:
+        category, _ = _classify_keywords(f"{service} {message}")
+        tasks = [_make_task(category, (message or service or "").strip(), urgency)]
+    elif len(tasks) == 1:
+        tasks[0]["urgency"] = tasks[0]["priority"] = urgency
+    return tasks
+
+
 def _result(*, language, source, is_ai, model, extracted, category, cat_expl,
-            urgency, urgency_reason, suggested_response, fallback_reason=None):
+            urgency, urgency_reason, suggested_response, fallback_reason=None,
+            tasks=None):
     extracted = dict(extracted)
     extracted["urgency_level"] = urgency
+    if not tasks:
+        tasks = [_make_task(category, extracted.get("problem_description") or "", urgency)]
     return {
         "language": language,
         "source": source,               # "ollama" or "fallback_keyword"
@@ -240,7 +449,10 @@ def _result(*, language, source, is_ai, model, extracted, category, cat_expl,
         "classification": {"category": category, "explanation": cat_expl},
         "category": category,
         "urgency": {"level": urgency, "reason": urgency_reason},
-        "priority": "High" if urgency == "High" else "Normal",
+        # Binary priority kept for DB/dashboard compatibility; the full
+        # level (incl. Critical) lives in urgency.level and tasks.
+        "priority": "High" if urgency in ("Critical", "High") else "Normal",
+        "tasks": tasks,
         "suggested_response": suggested_response,
         "human_approval_required": True,
         "auto_send": False,
@@ -405,13 +617,35 @@ def _build_prompt(message: str, *, name: str, phone: str, company: str,
         "contact_email (string), company (string), requested_service (string), "
         "industry (string), problem_description (string), "
         f"category (one of {list(CATEGORIES)}), classification_explanation (string), "
-        "urgency_level (one of High, Normal, Low), urgency_reason (string), "
+        "urgency_level (one of Critical, High, Normal, Low), urgency_reason (string), "
         "missing_information (array of short codes such as location, company, "
-        "contact_information, problem_details), suggested_response (string). "
+        "contact_information, problem_details), suggested_response (string), "
+        "tasks (array of objects, each with category, description, urgency_level). "
+        "Category guidance: surveillance cameras/CCTV -> Security & Surveillance; "
+        "invoice or bill amounts -> Billing; switches/VLAN/routing -> Networking; "
+        "general help requests -> Technical Support; connectivity/fiber -> "
+        "Telecommunications. "
+        "Multi-intent: if the request contains more than one problem or service, "
+        "extract EACH one as its own task in tasks (never merge or drop any); "
+        "category is the main/most impactful one. A single-intent request has "
+        "exactly one task. "
+        "Urgency by impact, not trigger words alone: Critical = complete outage "
+        "that stops work entirely; High = major disruption or time-sensitive "
+        "deadline; Normal = standard request; Low = inquiry or explicitly no rush. "
+        "missing_information rules: list only information that is truly absent "
+        "and required for this request type; NEVER list a field you extracted "
+        "(e.g. if industry or company is filled, it is not missing); email and "
+        "industry are never mandatory; location only for on-site work; company "
+        "only for project/quotation work. "
         "Write classification_explanation, urgency_reason and suggested_response in the "
         f"customer's language (detected: {language}; ar=Arabic, en=English, zh=Simplified Chinese). "
+        "If Arabic, write suggested_response in natural Saudi white dialect, short "
+        "and professional. Never promise that the problem was solved, that work "
+        "has started, or that the team has reviewed it, and never guarantee a "
+        "time or outcome. Use wording like: سيتم تحويل طلبكم للفريق المختص "
+        "لمراجعته، وسنتواصل معكم عند توفر التحديث. "
         "Never invent customer data: leave unknown fields empty and list them in "
-        "missing_information. "
+        "missing_information only when required as above. "
         "The suggested_response is a professional draft reply only; it will be approved by a human.\n\n"
         f"Known fields: name={name!r}, phone={phone!r}, company={company!r}, service={service!r}\n"
         f"Customer message: {message!r}"
@@ -446,20 +680,23 @@ def _result_from_parsed(parsed: dict[str, Any], *, source: str, model: Optional[
         contact["phone"] = parsed["contact_phone"].strip()
     if isinstance(parsed.get("contact_email"), str) and parsed["contact_email"].strip():
         contact["email"] = parsed["contact_email"].strip()
-    if isinstance(parsed.get("missing_information"), list):
-        extracted["missing_information"] = [str(m) for m in parsed["missing_information"]]
-
     category = parsed.get("category") if parsed.get("category") in CATEGORIES else "Other"
     urgency = parsed.get("urgency_level") if parsed.get("urgency_level") in URGENCY_LEVELS else "Normal"
-    suggested = parsed.get("suggested_response")
-    if not isinstance(suggested, str) or not suggested.strip():
-        suggested = _draft(language, extracted, urgency)
+    # Never trust the model's missing list blindly: drop anything already
+    # extracted and anything not mandatory for this request type.
+    extracted["missing_information"] = _sanitize_missing(
+        parsed.get("missing_information"), extracted, message, service, category)
+    tasks = _parse_tasks(parsed, category=category, urgency=urgency,
+                         extracted=extracted, message=message)
+    suggested = _safe_response(parsed.get("suggested_response"),
+                               language, extracted, urgency)
     return _result(
         language=language, source=source, is_ai=True, model=model,
         extracted=extracted, category=category,
         cat_expl=str(parsed.get("classification_explanation") or ""),
         urgency=urgency, urgency_reason=str(parsed.get("urgency_reason") or ""),
-        suggested_response=suggested.strip(),
+        suggested_response=suggested,
+        tasks=tasks,
     )
 
 
@@ -501,27 +738,30 @@ class KeywordFallbackProvider:
         language = detect_language(f"{service} {message}")
         t = _TEXT[language]
         extracted = extract_information(message, name=name, phone=phone, company=company, service=service)
-        lower = f"{service} {message}".lower()
-        category, hits = "Other", []
-        for label, keywords in _CATEGORY_KEYWORDS.items():
-            hits = [k for k in keywords if k in lower]
-            if hits:
-                category = label
-                break
+        urgency, hit = _urgency(f"{service} {message}")
+        tasks = _fallback_tasks(message, service, urgency)
+        # Main category = most impactful task (ties keep the first).
+        rank = {level: i for i, level in enumerate(URGENCY_LEVELS)}
+        category = min(tasks, key=lambda task: rank[task["urgency"]])["category"]
+        _, hits = _classify_keywords(f"{service} {message}")
+        hits = [k for k in _CATEGORY_KEYWORDS.get(category, [])
+                if k in f"{service} {message}".lower()] or hits
         if hits:
             cat_expl = t["cat_expl"].format(category=category, hits=", ".join(hits[:3]))
         else:
             cat_expl = t["cat_expl_none"].format(category=category)
         cat_expl = f"{cat_expl} {t['fallback_note']}"
-        urgency, hit = _urgency(f"{service} {message}")
-        reason = (t["urg_high"].format(hit=hit) if urgency == "High"
+        extracted["missing_information"] = _sanitize_missing(
+            extracted["missing_information"], extracted, message, service, category)
+        reason = (t["urg_critical"].format(hit=hit) if urgency == "Critical"
+                  else t["urg_high"].format(hit=hit) if urgency == "High"
                   else t["urg_low"].format(hit=hit) if urgency == "Low"
                   else t["urg_normal"])
         return _result(language=language, source="fallback_keyword", is_ai=False, model=None,
                        extracted=extracted, category=category, cat_expl=cat_expl,
                        urgency=urgency, urgency_reason=reason,
                        suggested_response=_draft(language, extracted, urgency),
-                       fallback_reason=fallback_reason)
+                       fallback_reason=fallback_reason, tasks=tasks)
 
 
 class OllamaProvider:
@@ -567,8 +807,11 @@ class OllamaProvider:
         language = detect_language(f"{service} {message}")
         prompt = _build_prompt(message, name=name, phone=phone, company=company,
                                service=service, language=language)
+        # "think": False -- Qwen3 otherwise burns its token budget on
+        # internal reasoning and returns no useful JSON (verified locally
+        # by Nawaf with qwen3:8b).
         payload = json.dumps({"model": self.model, "prompt": prompt, "stream": False,
-                              "format": "json"}).encode("utf-8")
+                              "format": "json", "think": False}).encode("utf-8")
         request = urllib.request.Request(self._endpoint(), data=payload,
                                          headers={"Content-Type": "application/json"}, method="POST")
         data = _call_json(self._opener, request, self.timeout, self.name)
