@@ -208,7 +208,7 @@ def test_create_retrieve_status_analyze_flow():
     r = c.post("/api/leads", json={"name": NAME, "phone": PHONE,
                                    "company": "شركة تجريبية",
                                    "service": "تركيب كاميرات مراقبة",
-                                   "details": "نبي تركيب كاميرات لمستودع في الرياض"})
+                                   "details": "نبي تركيب كاميرات لمستودع في الرياض", "city": "riyadh"})
     assert r.status_code == 201
     lead = r.json()
     assert lead["category"] == "Security & Surveillance"
@@ -268,7 +268,7 @@ def test_security_headers_and_public_page_hides_data():
 
 def test_csv_formula_injection_neutralized():
     c = client()
-    c.post("/api/leads", json={"name": "=2+5", "phone": PHONE, "service": "نت تجريبي"})
+    c.post("/api/leads", json={"name": "=2+5", "phone": PHONE, "service": "نت تجريبي", "city": "riyadh"})
     admin = admin_client()
     csv_text = admin.get("/api/export.csv").text
     assert "'=2+5" in csv_text

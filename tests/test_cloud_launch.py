@@ -112,7 +112,7 @@ def test_lead_survives_ai_outage(tmp_path, monkeypatch):
     client = TestClient(app_module.app)
     resp = client.post("/api/leads", json={
         "name": "Test User", "phone": "0500000000",
-        "service": "دعم فني", "details": "النت يفصل من الصباح"})
+        "service": "دعم فني", "details": "النت يفصل من الصباح", "city": "riyadh"})
     assert resp.status_code == 201
     lead = resp.json()
     assert lead["name"] == "Test User"
