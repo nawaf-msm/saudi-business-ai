@@ -27,7 +27,9 @@ import os
 import re
 import urllib.error
 import urllib.parse
+import threading
 import urllib.request
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Protocol, runtime_checkable
 
@@ -503,6 +505,19 @@ def _env_float(env: Mapping[str, str], key: str, default: float) -> float:
     return value
 
 
+def _env_int(env: Mapping[str, str], key: str, default: int) -> int:
+    raw = env.get(key)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        raise ProviderNotConfigured(f"{key} must be a whole number")
+    if value < 0:
+        raise ProviderNotConfigured(f"{key} must be zero or greater")
+    return value
+
+
 _PROVIDER_ALIASES = {
     "": "auto", "auto": "auto",
     "ollama": "ollama", "local": "ollama",
@@ -542,6 +557,9 @@ class AISettings:
     external_model: str = ""
     external_api_key: str = field(default="", repr=False)  # never logged
     external_timeout: float = 20.0
+    # Daily cap on external analyses (cost/abuse guard). 0 disables it.
+    # Default 90 stays under Groq's free ~100 requests/day.
+    external_daily_limit: int = 90
     allow_localhost_in_production: bool = False
 
     @property
@@ -577,6 +595,7 @@ class AISettings:
             external_model=(env.get("EXTERNAL_AI_MODEL") or "").strip(),
             external_api_key=(env.get("EXTERNAL_AI_API_KEY") or "").strip(),
             external_timeout=_env_float(env, "EXTERNAL_AI_TIMEOUT", default_timeout),
+            external_daily_limit=_env_int(env, "EXTERNAL_AI_DAILY_LIMIT", 90),
             allow_localhost_in_production=_env_bool(
                 env, "AI_ALLOW_LOCALHOST_IN_PRODUCTION"),
         )
@@ -832,6 +851,41 @@ class OllamaProvider:
                                    company=company, service=service, language=language)
 
 
+class ProviderDailyLimit(ProviderError):
+    """The configured daily cap for external analyses was reached."""
+
+
+# Best-effort per-process daily counter for external analyses. On
+# serverless hosting each instance counts separately and resets on cold
+# start, so this is a cost/abuse guard, not an exact billing meter; the
+# provider's own rate limit is the hard backstop and its rejection also
+# falls back without losing the lead.
+_EXTERNAL_DAY = {"date": "", "count": 0}
+_EXTERNAL_DAY_LOCK = threading.Lock()
+
+
+def _claim_external_slot(limit: int) -> None:
+    """Reserve one external-analysis slot for today (UTC) or raise."""
+    if limit <= 0:
+        return
+    today = datetime.now(timezone.utc).date().isoformat()
+    with _EXTERNAL_DAY_LOCK:
+        if _EXTERNAL_DAY["date"] != today:
+            _EXTERNAL_DAY["date"] = today
+            _EXTERNAL_DAY["count"] = 0
+        if _EXTERNAL_DAY["count"] >= limit:
+            raise ProviderDailyLimit(
+                f"Daily external AI limit reached ({limit}/day); no data was sent")
+        _EXTERNAL_DAY["count"] += 1
+
+
+def reset_external_daily_counter() -> None:
+    """Reset the daily external-analysis counter (tests/ops)."""
+    with _EXTERNAL_DAY_LOCK:
+        _EXTERNAL_DAY["date"] = ""
+        _EXTERNAL_DAY["count"] = 0
+
+
 class ExternalAIProvider:
     """Generic external-model adapter -- DISABLED by default.
 
@@ -876,21 +930,38 @@ class ExternalAIProvider:
             raise ProviderNotConfigured(
                 "EXTERNAL_AI_URL and EXTERNAL_AI_MODEL must be set; no data was sent")
 
+    def _is_openai_compatible(self) -> bool:
+        url = (self.base_url or "").rstrip("/").lower()
+        return url.endswith("/chat/completions") or "api.groq.com" in url
+
+    def _source_name(self) -> str:
+        """Honest source label: 'groq' for Groq, else 'external'."""
+        return "groq" if "api.groq.com" in (self.base_url or "").lower() else "external"
+
     def analyze(self, message: str, *, name: str = "", phone: str = "",
                 company: str = "", service: str = "") -> dict[str, Any]:
         self._check_gates()  # before any network call or data use
+        _claim_external_slot(self.settings.external_daily_limit)
         language = detect_language(f"{service} {message}")
         prompt = _build_prompt(message, name=name, phone=phone, company=company,
                                service=service, language=language)
-        payload = json.dumps({"model": self.model, "input": prompt,
-                              "response_format": "json"}).encode("utf-8")
+        if self._is_openai_compatible():
+            # Groq / OpenAI chat-completions shape.
+            body = {"model": self.model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2}
+        else:
+            body = {"model": self.model, "input": prompt,
+                    "response_format": "json"}
+        payload = json.dumps(body).encode("utf-8")
         headers = {"Content-Type": "application/json"}
         if self.settings.external_api_key:
             headers["Authorization"] = f"Bearer {self.settings.external_api_key}"
         request = urllib.request.Request(self.base_url, data=payload,
                                          headers=headers, method="POST")
         data = _call_json(self._opener, request, self.timeout, self.name)
-        return _result_from_parsed(self._extract_parsed(data), source="external",
+        return _result_from_parsed(self._extract_parsed(data), source=self._source_name(),
                                    model=self.model, message=message, name=name,
                                    phone=phone, company=company, service=service,
                                    language=language)

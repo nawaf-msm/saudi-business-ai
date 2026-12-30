@@ -1,172 +1,130 @@
-# Saudi Business AI — Smart Lead Management & Follow-up Agent
+# Saudi Business AI — Smart Lead Management
 
-A zero-cost, local-first MVP for small businesses, engineering contractors, and telecommunications service providers in Saudi Arabia.
+منصة لاستقبال طلبات العملاء وتحليلها بالذكاء الاصطناعي: تصنيف، أولوية
+واستعجال، استخراج معلومات، كشف المعلومات الناقصة، فصل الطلبات متعددة
+الأغراض إلى مهام، واقتراح رد — بموافقة بشرية قبل أي إرسال.
 
-## What it does
+A trilingual (Arabic / English / Simplified Chinese) platform that receives
+customer requests, analyzes them with an AI model (category, urgency,
+extracted and missing information, multi-intent tasks), and drafts a reply
+for human approval. Nothing is ever auto-sent to customers.
 
-- Captures customer requests through a public trilingual (Arabic/English/Simplified Chinese) form.
-- Analyzes each request (category, urgency, extracted info, missing info, multi-intent tasks) with a local Ollama model when configured, otherwise a clearly labelled keyword fallback (`is_ai: false`).
-- Drafts a follow-up reply in the customer's language for human approval; nothing is auto-sent.
-- Tracks lead status: New, In Progress, Waiting, Closed.
-- Exports lead data to CSV.
-- Stores data in SQLite locally, or Neon PostgreSQL in production (`DATABASE_URL`).
-- Admin dashboard behind login (`/dashboard`); the public homepage exposes no customer data.
+- **Live site:** https://nawaf-saudi-business-ai.vercel.app
+- **Backend API:** same origin — `POST /api/leads`, `GET /api/health`,
+  `GET /api/leads` (admin), `POST /api/leads/{id}/analyze` (admin),
+  `PATCH /api/leads/{id}/status` (admin), `GET /api/export.csv` (admin)
+- **Founder:** المهندس نواف محمد سعد — مؤسس Saudi Business AI
 
-> This MVP does not send messages, make calls, or contact customers. Follow-up messages are drafts only, pending human approval. When no model is configured the analysis is keyword-based and is labelled as such — never presented as AI.
+## Architecture
 
-## Run locally
+```
+Customer ──> Vercel (frontend + FastAPI serverless, api/index.py)
+                 │
+                 ├── Neon PostgreSQL (production) / SQLite (local)
+                 ├── AI inference:
+                 │     production: Groq cloud API (OpenAI chat format)
+                 │     development: Ollama + Qwen3:8B on the founder laptop
+                 │     fallback: labelled keyword classification (is_ai=false)
+                 └── Admin dashboard (/dashboard, login required)
+```
 
-Requires Python 3.10+.
+- `app.py` — FastAPI app: public homepage, lead intake, admin dashboard,
+  signed sessions, per-IP rate limits, honeypot, security headers.
+- `ai_service.py` — provider-independent analysis (`AIProvider`):
+  `OllamaProvider` (local), `ExternalAIProvider` (Groq/OpenAI-compatible,
+  gated by explicit env opt-ins), `KeywordFallbackProvider` (always
+  labelled `source: "fallback_keyword"`, `is_ai: false`).
+- A lead is **saved before analysis runs**; if the AI provider is down,
+  slow, rate-limited, or past the daily cap, the request is kept with the
+  labelled fallback — customer requests are never lost because AI failed.
+- Replies are drafts only. Human approval is required before sending.
+
+## Run locally (development, zero cost)
+
+Requires Python 3.10+ and, for real local AI, [Ollama](https://ollama.com).
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate        # Windows: .venv\\Scripts\\activate
+source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env        # fill ADMIN_EMAIL / ADMIN_PASSWORD locally
+ollama pull qwen3:8b        # local model verified by the founder
+export APP_ENV=development AI_PROVIDER=ollama
+export OLLAMA_URL=http://127.0.0.1:11434 OLLAMA_MODEL=qwen3:8b OLLAMA_TIMEOUT=120
 uvicorn app:app --reload
 ```
 
-Open:
+- Homepage: http://127.0.0.1:8000 · Dashboard: http://127.0.0.1:8000/dashboard
+- API docs: http://127.0.0.1:8000/docs · Health: http://127.0.0.1:8000/api/health
 
-- Public homepage: http://127.0.0.1:8000
-- Admin dashboard (login required): http://127.0.0.1:8000/dashboard
-- API documentation: http://127.0.0.1:8000/docs
-- Health check: http://127.0.0.1:8000/api/health
+Without Ollama the app still runs with the labelled keyword fallback.
+Local development uses SQLite (`leads.db`, git-ignored) — never point a
+dev machine at the production `DATABASE_URL`.
 
-## API
+## Production (Vercel + Neon + Groq)
 
-- `POST /api/leads` — create and classify a lead.
-- `GET /api/leads` — list leads.
-- `PATCH /api/leads/{id}/status` — update lead status.
-- `GET /api/export.csv` — export leads.
+Environment variables are set in Vercel (Production scope) only — see
+`.env.example` section B. Key points:
 
-Example request:
+| Variable | Meaning |
+|---|---|
+| `APP_ENV=production` | Shorter timeouts; localhost Ollama refused |
+| `AI_PROVIDER=external` | Use the cloud inference provider |
+| `EXTERNAL_AI_ENABLED` / `EXTERNAL_AI_ALLOW_CUSTOMER_DATA` | Both must be `true` or nothing is sent externally |
+| `EXTERNAL_AI_URL` / `EXTERNAL_AI_MODEL` / `EXTERNAL_AI_API_KEY` | Groq endpoint, model, secret key (Vercel secret store only) |
+| `EXTERNAL_AI_DAILY_LIMIT=90` | Daily cap on external analyses; past it, leads save with labelled fallback. `0` disables |
+| `DATABASE_URL` | Neon PostgreSQL connection string (secret) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `SESSION_SECRET` | Admin login + session signing (secrets) |
 
-```json
-{
-  "name": "Ahmed Example",
-  "phone": "0500000000",
-  "company": "Example Networks",
-  "service": "Fiber network maintenance",
-  "details": "Urgent outage at customer site"
-}
-```
+Secrets never live in this repo, the frontend, or chat. `.gitignore`
+blocks `.env*` (except `.env.example`), keys, and local databases.
 
-## Roadmap
+### Deploying updates
 
-1. v0.1 — local lead dashboard, rule-based categorisation, follow-up drafts, CSV export.
-2. v0.2 — optional AI classification and message generation with a locally hosted model or a user-configured API.
-3. v0.3 — n8n workflows, email/WhatsApp Business integration where authorised, notifications, and audit logs.
-4. v1.0 — multi-user access, authentication, deployment, backups, and customer-specific configuration.
-
-## Security and privacy
-
-- Use fictional data for demos.
-- Do not upload real customer personal data to public repositories.
-- Before production use, add authentication, HTTPS, access controls, retention rules, backups, and secure secrets management.
-- Review all AI-generated content before sending it to a customer.
-
-## Project positioning
-
-Built as a practical engineering portfolio project combining business process automation, API development, data handling, and telecommunications service workflows.
-
-## Phase 3 — Smart Lead AI Agent
-
-`ai_service.py` analyzes each lead and stores the structured result
-(`ai_analysis` JSON column, linked to the original lead): extracted
-information (name, contact, company, requested service, industry, problem
-description, missing information), classification with explanation,
-urgency with reason, and a draft response in the customer's language
-(Arabic / English / Simplified Chinese). Drafts are never auto-sent —
-human approval is required.
-
-### Model and cost (zero budget)
-
-- Real LLM, local only: [Ollama](https://ollama.com) on your own machine.
-  Cost: **0** (your hardware only). No paid API is assumed or called.
-- Enable it with environment variables, then restart the app:
+Push to `main` on GitHub → Vercel builds and deploys production
+automatically. Verify after each deploy:
 
 ```bash
-ollama pull qwen3:8b           # model verified by the founder locally
-export OLLAMA_URL=http://127.0.0.1:11434
-export OLLAMA_MODEL=qwen3:8b
-export AI_PROVIDER=ollama
-export OLLAMA_TIMEOUT=120      # CPU inference can be slow
-uvicorn app:app --reload
+curl https://nawaf-saudi-business-ai.vercel.app/api/health
+# {"status":"ok","service":"Saudi Business AI","version":"0.1.0","database":"ok"}
 ```
 
-- If `OLLAMA_URL` is not set, or the model is unreachable/fails, the app
-  falls back to the previous keyword classification. Fallback results are
-  clearly labelled (`source: "fallback_keyword"`, `is_ai: false`) in the
-  API and dashboard — they are never presented as AI output.
+Then submit one clearly-fictional test request on the public form and
+confirm in the dashboard that its analysis shows the expected source
+(`groq` with `is_ai: true`, or the labelled fallback with its reason).
 
-### API additions
+## Honest limits (current state)
 
-- `POST /api/leads` — creates a lead and stores its analysis.
-- `POST /api/leads/{id}/analyze` — re-run analysis (login required).
-- `GET /api/leads` — includes each lead's `ai_analysis` (login required).
+- Production model `qwen/qwen3.8-27b` on Groq is a **preview** model and
+  may be changed or withdrawn; the production-grade fallback choice is
+  `openai/gpt-oss-120b` (see `CLOUD-LAUNCH.md`). Switching is one env var.
+- Groq free tier is roughly 100 requests/day — fine for launch/trial
+  volume, not a production SLA. The daily cap + labelled fallback keep
+  intake working past it; paid usage needs the founder's approval first.
+- Single admin account; no per-company accounts or data isolation yet —
+  do not onboard multiple companies' customers as if isolated.
+- No automatic customer messaging, payments, or daily reports yet;
+  in-development items are labelled as such on the site.
+- Customer request text is sent to Groq for analysis when enabled
+  (disclosed in the site privacy note). Groq states it does not retain
+  inference inputs/outputs by default.
 
-### Tests
+## Tests
 
 ```bash
 PYTHONPATH=. pytest -q tests/
 ```
 
-## Phase 3.1 — AI Provider Architecture
+Covers classification/extraction (Arabic incl. Saudi dialect, English,
+Chinese), multi-intent tasks, missing-information rules, safe replies,
+provider gates, Groq payload shape, daily cap, lead survival on AI
+outage, auth, and pre-launch scenarios. Model tests use mock transports —
+they are not tests of a live model. Live-model verification is done
+separately: locally with Ollama/Qwen3:8B, and on the public site with a
+fictional test request after deployment.
 
-The agent is provider-independent behind a unified `AIProvider`
-interface (`ai_service.py`): `OllamaProvider` (local, zero cost),
-`ExternalAIProvider` (generic HTTP JSON adapter for a future external
-model), and `KeywordFallbackProvider` (always labelled
-`source: "fallback_keyword"`, `is_ai: false`).
+## Roadmap
 
-Configuration is environment-only:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `AI_PROVIDER` | `auto` | `auto` \| `ollama` \| `external` \| `fallback`. `auto` uses Ollama only if `OLLAMA_URL` is set; it never selects external implicitly. |
-| `APP_ENV` | `development` | `development` \| `production`. Production: 10s default timeouts (vs 20s) and localhost Ollama URLs are refused unless `AI_ALLOW_LOCALHOST_IN_PRODUCTION=true`. |
-| `OLLAMA_URL` / `OLLAMA_MODEL` / `OLLAMA_TIMEOUT` | — / `llama3.1` / per-env | Local model endpoint, name, timeout seconds. |
-| `EXTERNAL_AI_ENABLED` | `false` | Master switch for the external provider. |
-| `EXTERNAL_AI_ALLOW_CUSTOMER_DATA` | `false` | Separate explicit consent to send customer data externally. |
-| `EXTERNAL_AI_URL` / `EXTERNAL_AI_MODEL` / `EXTERNAL_AI_API_KEY` / `EXTERNAL_AI_TIMEOUT` | — | External endpoint, model, key (never logged), timeout. |
-
-The external provider is **disabled by default and sends nothing** —
-in particular no customer data — unless *every* gate above is open and
-it is selected with `AI_PROVIDER=external`. No paid service is
-activated by this code. Each provider has its own timeout and error
-handling; any failure falls back to the labelled keyword classification
-without breaking lead intake. Provider tests
-(`tests/test_providers.py`) use mock transports only and are not tests
-of a real model.
-
-
-## Pre-launch status (2026-12-30 audit)
-
-Full audit: `../PRELAUNCH-AUDIT.md` (workspace copy). Summary of honest limits:
-
-- **Local AI is real**: on the founder's laptop, Ollama + `qwen3:8b`
-  (CPU, `think: false`, JSON format) analyzes requests with
-  `source: "ollama"`, `is_ai: true` — verified by the founder.
-- **The public Vercel site cannot reach the laptop's Ollama.** Until a
-  reachable model provider is configured, public-site analysis is the
-  labelled keyword fallback (`is_ai: false`). Do **not** expose the
-  laptop's Ollama port directly to the internet.
-- Cheapest practical path to real AI on the public site, in order:
-  1. Keep zero cost: run analysis locally (laptop) and use the public
-     site for intake + fallback; re-analyze from the dashboard later.
-  2. A small always-on VPS (or home server) running Ollama behind
-     HTTPS + an auth token, pointed to by `OLLAMA_URL` — fixed low
-     monthly cost, data stays under your control. Needs the founder's
-     approval before any spend.
-  3. A hosted inference API via `ExternalAIProvider` — only with the
-     explicit env gates open and the founder's approval; customer data
-     then leaves your infrastructure.
-- Single admin account (`ADMIN_EMAIL`/`ADMIN_PASSWORD` env vars;
-  optional `SESSION_SECRET`). No per-company accounts or data isolation
-  yet — do not onboard multiple companies' customers into one dashboard
-  as if isolated.
-- No automatic customer messaging, no payments, no daily reports yet;
-  the site copy labels in-development items as such.
-- Tests: `PYTHONPATH=. pytest -q tests/` — 74 passing at audit time,
-  including `tests/test_prelaunch.py` (12 documented scenarios; model
-  tests there use mock transports, not a live model).
+1. Smart Lead Management (ready for trial) — intake, AI analysis, dashboard.
+2. AI Customer Assistant, Smart Document Intelligence (in development).
+3. Per-company accounts and data isolation, notifications, payments.
