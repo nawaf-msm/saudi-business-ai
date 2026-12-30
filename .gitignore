@@ -1,6 +1,26 @@
+# Local environments and caches
 .venv/
 __pycache__/
 *.py[cod]
-leads.db
+.pytest_cache/
+
+# Secrets — never commit real credentials
 .env
+.env.*
+!.env.example
+*.key
+*.pem
+credentials*.json
+
+# Local databases and customer data
+leads.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Local backups created during edits (may contain old code/config)
+*.bak
+*.bak-*
+
+# OS noise
 .DS_Store
