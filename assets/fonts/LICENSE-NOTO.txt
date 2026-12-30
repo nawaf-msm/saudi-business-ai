@@ -1,0 +1,1 @@
+Noto fonts subsets (Arabic, Sans, Sans CJK SC labels) are licensed under the SIL Open Font License 1.1. Source: Noto project. Subsets generated for invoice PDF embedding only.
