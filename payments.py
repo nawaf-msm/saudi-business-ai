@@ -37,6 +37,7 @@ import json
 import os
 import secrets
 import struct
+import threading
 import zlib
 import urllib.error
 import urllib.request
@@ -334,35 +335,69 @@ _EXTRA_COLUMNS = {
 }
 
 
-def init_payments(conn) -> None:
-    """Additive only; safe on SQLite locally and Neon in production."""
+_READY_KEYS: set[str] = set()
+_INIT_LOCK = threading.Lock()
+
+
+def mark_initialized(key: str) -> None:
+    if key:
+        _READY_KEYS.add(key)
+
+
+def init_payments(conn, force: bool = False) -> None:
+    """Additive only; safe on SQLite locally and Neon in production.
+
+    Once per process/database for app connections (see
+    tenancy.init_tenancy); raw connections always run.
+    """
+    key = getattr(conn, "_schema_key", None)
+    if key and not force and key in _READY_KEYS:
+        return
+    with _INIT_LOCK:
+        if key and not force and key in _READY_KEYS:
+            return
+        _init_payments(conn)
+        if key:
+            _READY_KEYS.add(key)
+
+
+def _init_payments(conn) -> None:
     tenancy.init_tenancy(conn)
-    for statement in _SCHEMA:
-        conn.execute(statement)
-    for table, columns in _EXTRA_COLUMNS.items():
-        if getattr(conn, "pg", False):
-            for column, ddl in columns.items():
-                conn.execute(
-                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
-                    f"{column} {ddl}")
-        else:
-            cols = [r[1] for r in conn.execute(
-                f"PRAGMA table_info({table})").fetchall()]
-            for column, ddl in columns.items():
-                if column not in cols:
-                    conn.execute(
-                        f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    execute_script = getattr(conn, "execute_script", None)
+    statements = list(_SCHEMA)
+    if getattr(conn, "pg", False):
+        statements += [
+            f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}"
+            for table, columns in _EXTRA_COLUMNS.items()
+            for column, ddl in columns.items()]
     # One transaction per provider payment, one row per provider
     # billing cycle (partial indexes; SQLite/Postgres compatible).
-    conn.execute(
+    statements += [
         "CREATE UNIQUE INDEX IF NOT EXISTS "
         "uq_payment_transactions_provider_payment "
         "ON payment_transactions (provider_payment_id) "
-        "WHERE provider_payment_id <> ''")
-    conn.execute(
+        "WHERE provider_payment_id <> ''",
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_billing_cycles_provider "
         "ON billing_cycles (provider_subscription_id, provider_cycle_id) "
-        "WHERE provider_cycle_id <> ''")
+        "WHERE provider_cycle_id <> ''",
+    ]
+    if execute_script is not None:
+        execute_script(statements)
+    else:
+        for statement in statements:
+            conn.execute(statement)
+    if not getattr(conn, "pg", False):
+        for table, columns in _EXTRA_COLUMNS.items():
+            cols = [r[1] for r in conn.execute(
+                f"PRAGMA table_info({table})").fetchall()]
+            missing = [
+                f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
+                for column, ddl in columns.items() if column not in cols]
+            if execute_script is not None:
+                execute_script(missing)
+            else:
+                for statement in missing:
+                    conn.execute(statement)
 
 
 # --- Settings (admin-configured; nothing assumed) --------------------

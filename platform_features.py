@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import secrets
+import threading
 import time
 import zlib
 from collections import Counter
@@ -31,8 +32,32 @@ def _dict(row):
     return dict(row) if row is not None else None
 
 
-def init_platform_features(conn) -> None:
-    conn.execute("""CREATE TABLE IF NOT EXISTS automation_rules (
+_READY_KEYS: set[str] = set()
+_INIT_LOCK = threading.Lock()
+
+
+def mark_initialized(key: str) -> None:
+    if key:
+        _READY_KEYS.add(key)
+
+
+def init_platform_features(conn, force: bool = False) -> None:
+    """Once per process/database for app connections; raw
+    connections always run (see tenancy.init_tenancy)."""
+    key = getattr(conn, "_schema_key", None)
+    if key and not force and key in _READY_KEYS:
+        return
+    with _INIT_LOCK:
+        if key and not force and key in _READY_KEYS:
+            return
+        _init_platform_features(conn)
+        if key:
+            _READY_KEYS.add(key)
+
+
+def _init_platform_features(conn) -> None:
+    statements = [
+        """CREATE TABLE IF NOT EXISTS automation_rules (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner_type TEXT NOT NULL, owner_id INTEGER NOT NULL,
         name TEXT NOT NULL, condition_field TEXT NOT NULL,
@@ -40,33 +65,37 @@ def init_platform_features(conn) -> None:
         action TEXT NOT NULL, action_value TEXT DEFAULT '',
         enabled INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-        last_run_at TEXT)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS automation_runs (
+        last_run_at TEXT)""",
+        """CREATE TABLE IF NOT EXISTS automation_runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         rule_id INTEGER NOT NULL, owner_type TEXT NOT NULL,
         owner_id INTEGER NOT NULL, matched_count INTEGER NOT NULL,
         lead_ids TEXT NOT NULL DEFAULT '[]', detail TEXT DEFAULT '',
-        created_at TEXT NOT NULL)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS document_analyses (
+        created_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS document_analyses (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner_type TEXT NOT NULL, owner_id INTEGER NOT NULL,
         filename TEXT NOT NULL, content_type TEXT NOT NULL,
         extracted_text TEXT NOT NULL, analysis TEXT NOT NULL,
         source TEXT NOT NULL, is_ai INTEGER NOT NULL,
-        created_at TEXT NOT NULL)""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS developer_api_keys (
+        created_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS developer_api_keys (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner_type TEXT NOT NULL, owner_id INTEGER NOT NULL,
         name TEXT NOT NULL, key_prefix TEXT NOT NULL,
         key_hash TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL,
         created_at TEXT NOT NULL, expires_at TEXT,
-        last_used_at TEXT, revoked_at TEXT)""")
-    for stmt in (
+        last_used_at TEXT, revoked_at TEXT)""",
         "CREATE INDEX IF NOT EXISTS idx_automation_owner ON automation_rules(owner_type, owner_id)",
         "CREATE INDEX IF NOT EXISTS idx_documents_owner ON document_analyses(owner_type, owner_id)",
         "CREATE INDEX IF NOT EXISTS idx_api_keys_owner ON developer_api_keys(owner_type, owner_id)",
-    ):
-        conn.execute(stmt)
+    ]
+    execute_script = getattr(conn, "execute_script", None)
+    if execute_script is not None:
+        execute_script(statements)
+    else:
+        for statement in statements:
+            conn.execute(statement)
 
 
 def owner_for_identity(identity):
