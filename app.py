@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, Form
+from fastapi import FastAPI, File, HTTPException, Request, Form, UploadFile
 from fastapi.responses import RedirectResponse
 import hashlib, hmac, re, secrets, time
 from collections import defaultdict, deque
@@ -22,9 +22,10 @@ from pydantic import BaseModel, Field, field_validator
 
 APP_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP_DIR))
-from ai_service import analyze_lead, answer_consultation  # noqa: E402
+from ai_service import analyze_document, analyze_lead, answer_consultation  # noqa: E402
 import tenancy  # noqa: E402
 import payments  # noqa: E402
+import platform_features  # noqa: E402
 from ui_design import inject_design  # noqa: E402
 DB_PATH = Path(os.getenv("DATABASE_PATH", APP_DIR / "leads.db"))
 
@@ -112,6 +113,7 @@ def init_db():
                 conn.execute("ALTER TABLE leads ADD COLUMN ai_analysis TEXT DEFAULT ''")
         tenancy.init_tenancy(conn)
         payments.init_payments(conn)
+        platform_features.init_platform_features(conn)
         for stmt in (
             "CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at)",
             "CREATE INDEX IF NOT EXISTS idx_leads_city_type ON leads(city, request_type)",
@@ -270,9 +272,9 @@ setLang(localStorage.getItem('lang')||'ar');
 </script></body></html>"""
 LOGIN_ERROR_HTML = """<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>Saudi Business AI</title></head>
 <body style="font-family:Tahoma,Arial,'Noto Sans SC',sans-serif;text-align:center;padding:40px">
-<h2 id="msg">بيانات الدخول غير صحيحة</h2><a id="retry" href="/login">حاول مرة ثانية</a>
+<h2 id="msg">بيانات الدخول غير صحيحة</h2><a id="retry" href="/login">حاول مرة أخرى</a>
 <script>
-const M={ar:['بيانات الدخول غير صحيحة','حاول مرة ثانية','rtl'],
+const M={ar:['بيانات الدخول غير صحيحة','حاول مرة أخرى','rtl'],
 en:['Incorrect login details','Try again','ltr'],
 zh:['登录信息不正确','重试','ltr']};
 let l=localStorage.getItem('lang')||'ar';if(!M[l])l='ar';
@@ -1986,8 +1988,8 @@ HTML = r'''<!doctype html>
 <style>
 :root{font-family:Tahoma,Arial,'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;color:#172033;background:#f4f6fa}*{box-sizing:border-box}body{margin:0}.wrap{max-width:1120px;margin:34px auto;padding:0 18px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.sub{color:#687386;margin-top:7px;font-size:13px}@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}@keyframes fade{from{opacity:0;transform:translateY(14px)}to{opacity:1}}.card{animation:fade .6s ease both}.brand{background:linear-gradient(90deg,#0B1F3A,#10B981);-webkit-background-clip:text;color:transparent}.hero{background:linear-gradient(135deg,#102a4c,#10B981);color:#fff;border-radius:20px;padding:28px;margin-top:20px;animation:fade .7s}.hero h1{margin:0 0 8px;font-size:28px}.services{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:16px}.svc{background:#ffffff22;border:1px solid #ffffff33;border-radius:14px;padding:14px;animation:float 4s ease-in-out infinite}.pill{background:#e4f5ed;color:#16764b;padding:8px 12px;border-radius:30px;font-size:12px}.grid{display:grid;grid-template-columns:350px 1fr;gap:18px;margin-top:24px}.card{background:white;border:1px solid #e5e9f0;border-radius:16px;padding:20px;box-shadow:0 5px 20px #16213a08}.card h2{font-size:17px;margin:0 0 16px}label{display:block;font-size:12px;color:#596579;margin:12px 0 6px}input,textarea{width:100%;border:1px solid #dce2eb;border-radius:9px;padding:11px;font:inherit;font-size:13px;background:#fff}textarea{min-height:75px;resize:vertical}button,.btn{border:0;border-radius:9px;padding:11px 14px;background:#0B1F3A;color:white;font:inherit;font-size:13px;cursor:pointer;text-decoration:none;display:inline-block}button:hover,.btn:hover{opacity:.9}.submit{width:100%;margin-top:15px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:15px}.stat{background:#f7f9fc;border-radius:11px;padding:13px}.stat strong{display:block;font-size:22px;margin-bottom:4px}.stat span{font-size:11px;color:#687386}.lead{border:1px solid #e8ecf2;border-radius:12px;padding:13px;margin-top:10px}.leadhead{display:flex;justify-content:space-between;gap:10px;align-items:center}.name{font-weight:700}.meta{font-size:11px;color:#718096;margin-top:7px;line-height:1.8}.tag{font-size:10px;padding:5px 8px;border-radius:20px;background:#edf2f8;display:inline-block}.high{background:#fff0e8;color:#b54b16}.normal{background:#eaf4ff;color:#245d9a}.actions{display:flex;gap:7px;align-items:center;margin-top:10px;flex-wrap:wrap}.actions select{width:auto;border:1px solid #dce2eb;border-radius:8px;padding:7px;font:inherit;font-size:11px}.copy{background:#eaf0f8;color:#183d70}.empty{text-align:center;color:#8490a2;padding:35px 10px;font-size:13px}.note{font-size:11px;color:#8993a2;margin-top:15px;line-height:1.7}.toast{margin-top:10px;color:#16764b;font-size:12px;min-height:18px}@media(max-width:800px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}}
 </style></head><body><main class="wrap">
-<header class="top"><div><div class="brand">◆ Saudi Business AI</div><div class="sub">Intelligent Automation Solutions</div><div class="sub" data-i18n="brandSub">مساعد ذكي لإدارة العملاء ومتابعة الطلبات</div></div><select id="langSwitch" onchange="setLang(this.value)"><option value="ar">AR العربية</option><option value="en">EN English</option><option value="zh">中文 简体中文</option></select><span class="pill" data-i18n="mvp">نسخة تجريبية · MVP 0.1</span></header>
-<section class="hero"><h1 data-i18n="welcome">أهلاً وسهلاً بك 👋</h1><h1 data-i18n="hero">نربط العميل بالشركة… ونسرّع العمل</h1><p data-i18n="heroP">استشارات ذكية، تحليل الاحتياجات التقنية، تقديم طلبات الخدمات والشكاوى، ربطها بالشركات المناسبة بموافقة العميل، ومتابعتها وإدارتها.</p><div class="services"><div class="svc" data-i18n="svcAgents">🤖 وكلاء ذكاء اصطناعي (تجريبي)</div><div class="svc" data-i18n="svcAuto">⚙️ أتمتة الأعمال</div><div class="svc" data-i18n="svcCust">👥 إدارة العملاء</div><div class="svc" data-i18n="svcReports">📊 تقارير ذكية (قيد التطوير)</div><div class="svc" data-i18n="svcEng">🏗️ حلول للشركات الهندسية</div><div class="svc" data-i18n="svcIntegrate">🔗 ربط الأنظمة والتطبيقات</div><div class="svc" data-i18n="svcData">🗄️ تخزين وإدارة بيانات العملاء</div><div class="svc" data-i18n="svcCustAuto">🤝 أتمتة إجراءات العميل</div></div></section><section class="card" style="margin-top:18px"><h2 data-i18n="home">الرئيسية – Home</h2><p data-i18n="homeP">شركة تقنية متخصصة في حلول الذكاء الاصطناعي وأتمتة الأعمال للشركات السعودية: خدماتنا وحلولنا تقلل العمل اليدوي وتسرّع العمليات وتحسّن خدمة العملاء.</p><a class="btn" href="/consultation" data-i18n="consult">اطلب استشارة مجانية</a></section><section class="card" style="margin-top:18px"><h2 data-i18n="services">الخدمات – Services</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033">AI Agents</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="srvAuto">أتمتة العمليات</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="srvDev">تطوير الأنظمة</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="srvApi">ربط API</div></div></section><section class="card" style="margin-top:18px"><h2 data-i18n="products">منتجاتنا – Products</h2><p><b>Smart Lead Management Agent</b><span data-i18n="productsP"> — وكيل ذكي يستقبل طلبات العملاء ويصنفها ويساعد الإدارة في متابعتها، أول أنظمتنا والقادم أكثر.</span></p></section><section class="card" style="margin-top:18px"><h2 data-i18n="projects">المشاريع – Projects</h2><p><b data-i18n="projectsT">نظام إدارة طلبات العملاء الذكي:</b><span data-i18n="projectsP"> يستقبل الطلب، يصنفه حسب النوع والأولوية، يصل للإدارة لمراجعته والتواصل مع العميل. التقنيات: Python، FastAPI، ذكاء اصطناعي، قواعد بيانات.</span></p></section><section class="grid"><div class="card"><h2 data-i18n="addLead">إضافة طلب عميل جديد</h2><form id="leadForm">
+<header class="top"><div><div class="brand">◆ Saudi Business AI</div><div class="sub">Intelligent Automation Solutions</div><div class="sub" data-i18n="brandSub">مساعد ذكي لإدارة العملاء ومتابعة الطلبات</div></div><select id="langSwitch" onchange="setLang(this.value)"><option value="ar">AR العربية</option><option value="en">EN English</option><option value="zh">中文 简体中文</option></select><span class="pill" data-i18n="mvp">منصة عاملة · إصدار 0.1</span></header>
+<section class="hero"><h1 data-i18n="welcome"></h1><h1 data-i18n="hero">نربط العميل بالشركة… ونسرّع العمل</h1><p data-i18n="heroP">استشارات ذكية، تحليل الاحتياجات التقنية، تقديم طلبات الخدمات والشكاوى، ربطها بالشركات المناسبة بموافقة العميل، ومتابعتها وإدارتها.</p><div class="services"><div class="svc" data-i18n="svcAgents">🤖 استشارات ذكية داخل الموقع</div><div class="svc" data-i18n="svcAuto">⚙️ أتمتة الأعمال</div><div class="svc" data-i18n="svcCust">👥 إدارة العملاء</div><div class="svc" data-i18n="svcReports">📊 ذكاء أعمال من بيانات فعلية</div><div class="svc" data-i18n="svcEng">🏗️ حلول للشركات الهندسية</div><div class="svc" data-i18n="svcIntegrate">🔗 ربط الأنظمة والتطبيقات</div><div class="svc" data-i18n="svcData">🗄️ تخزين وإدارة بيانات العملاء</div><div class="svc" data-i18n="svcCustAuto">🤝 أتمتة إجراءات العميل</div></div></section><section class="grid"><div class="card"><h2 data-i18n="addLead">إضافة طلب عميل جديد</h2><form id="leadForm">
 <label data-i18n="name">اسم العميل *</label><input name="name" required minlength="2" placeholder="مثال: أحمد محمد" data-i18n-ph="phName">
 <label data-i18n="phone">رقم التواصل *</label><input name="phone" required placeholder="05xxxxxxxx" data-i18n-ph="phPhone">
 <label data-i18n="company">الشركة</label><input name="company" placeholder="اسم الشركة (اختياري)" data-i18n-ph="phCompany">
@@ -2002,18 +2004,18 @@ HTML = r'''<!doctype html>
 <p class="note" data-i18n="formNote">يتم تصنيف الطلب وتحديد أولويته وإنشاء مسودة متابعة عربية تلقائياً. لا يتم إرسال أي رسالة للعميل.</p></div>
 <div class="card"><div class="leadhead"><h2 data-i18n="leads">طلبات العملاء</h2><a class="btn" href="/api/export.csv" data-i18n="export">تصدير CSV</a></div>
 <input id="search" placeholder="ابحث بالاسم أو الخدمة أو الشركة…" data-i18n-ph="phSearch" oninput="load()" style="margin-bottom:12px"><div class="stats"><div class="stat"><strong id="total">0</strong><span data-i18n="total">كل الطلبات</span></div><div class="stat"><strong id="high">0</strong><span data-i18n="high">أولوية عالية</span></div><div class="stat"><strong id="open">0</strong><span data-i18n="open">طلبات مفتوحة</span></div><div class="stat"><strong id="visits">0</strong><span data-i18n="visits">زوار الموقع</span></div></div><div id="leads"><div class="empty" data-i18n="empty">لا توجد طلبات بعد. أضف أول طلب لتجربة النظام.</div></div></div></section>
-<section class="card" style="margin-top:18px"><h2 data-i18n="req">طلباتي</h2><p class="sub" data-i18n="reqP">طلباتك المسجلة تظهر هنا وفي قائمة الطلبات أعلاه، وتقدر تتابع حالتها أول بأول.</p></section>
 
-<section class="card" style="margin-top:18px"><h2 data-i18n="how">كيف يشتغل؟</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how1">1️⃣ العميل يرسل طلبه</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how2">2️⃣ نصنفه تلقائياً</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how3">3️⃣ يوصل الشركة جاهز</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how4">4️⃣ الإدارة تراجع وتتواصل</div></div></section>
-<section class="card" style="margin-top:18px"><h2 data-i18n="faq">أسئلة شائعة</h2><p data-i18n="faq1">هل التجربة مجانية؟ نعم أسبوع بدون التزام.</p><p data-i18n="faq2">لمن الخدمة؟ للشركات وأصحاب الشركات.</p><p data-i18n="faq3">كيف أبدأ؟ ابدأ الاستشارة الذكية أو قدم طلب خدمة من داخل الموقع.</p></section>
+
+<section class="card" style="margin-top:18px"><h2 data-i18n="how">كيف يعمل؟</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how1">1️⃣ العميل يرسل طلبه</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how2">2️⃣ نصنفه تلقائياً</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how3">3️⃣ يصل إلى الشركة جاهزاً</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how4">4️⃣ تراجع الإدارة الطلب وتتابع حالته</div></div></section>
+<section class="card" style="margin-top:18px"><h2 data-i18n="faq">أسئلة شائعة</h2><p data-i18n="faq1">هل التجربة مجانية؟ نعم أسبوع بدون التزام.</p><p data-i18n="faq2">لمن المنصة؟ للزوار والعملاء مجاناً، وللشركات مقدمة الخدمة بالاشتراك.</p><p data-i18n="faq3">كيف أبدأ؟ ابدأ الاستشارة الذكية أو قدم طلب خدمة من داخل الموقع.</p></section>
 <section class="card" style="margin-top:18px"><h2 data-i18n="plans">خطط الاشتراك للشركات</h2><div class="services"><div class="svc" style="background:#eaf7f0;color:#172033"><b data-i18n="planFreeT">تجربة مجانية</b><br><span data-i18n="planFree1">أسبوع كامل</span><br><span data-i18n="planFree2">بدون التزام</span></div><div class="svc" style="background:#eaf4ff;color:#172033"><b data-i18n="planBasicT">الأساسية</b><br><span data-i18n="planBasic1">استقبال وتصنيف الطلبات</span><br><span data-i18n="planBasic2">لوحة متابعة</span></div><div class="svc" style="background:#fff4e5;color:#172033"><b data-i18n="planProT">الاحترافية</b><br><span data-i18n="planPro1">تقارير يومية</span><br><span data-i18n="planPro2">أتمتة متقدمة</span></div></div><p class="note" data-i18n="plansNote">اشتراك الشركات يدار من داخل المنصة بعد اعتماد الباقة وسعرها.</p></section>
 <section class="card" style="margin-top:18px"><h2 data-i18n="satH">رضا العميل هو الأهم 💚</h2><p><span data-i18n="satP">عميلنا العزيز، رضاك هدفنا الأول، وملاحظاتك تساعدنا نطوّر خدمتنا. للشكاوى تواصل مباشرة: </span><a href="tel:+966502575887">0502575887</a></p></section><section class="card" style="margin-top:18px"><h2 data-i18n="contact">ابدأ من داخل المنصة</h2><p data-i18n="contactP">الاستشارة الذكية وطلب الحل التقني وطلبات الخدمة تتم داخل الموقع فقط. الواتساب والإيميل للشكاوى والاقتراحات فقط.</p><div class="actions"><a class="btn" href="/consultation">استشارة ذكية داخل الموقع</a><a class="btn" href="#leadForm">طلب حل تقني / خدمة</a><a class="btn" href="/customer/register">حساب عميل ومتابعة الطلبات</a></div><p class="note" data-i18n="founder">المهندس نواف محمد سعد — مؤسس Saudi Business AI</p></section>
-<section class="card" style="margin-top:18px"><h2 data-i18n="privacy">خصوصيتك محفوظة 🔒</h2><p data-i18n="privacyP">بياناتك تستخدم فقط لمتابعة طلبك والتواصل معك، وتُحفظ لدى مزودي الاستضافة وقاعدة البيانات لتشغيل الخدمة، وقد يُحلَّل طلبك عبر مزود ذكاء اصطناعي خارجي (Groq) عند تفعيله، ولا نبيعها أو نشاركها لأغراض تسويقية.</p></section><section class="card" style="margin-top:18px"><h2 data-i18n="rateH">قيّم خدمتنا ⭐</h2><p><span data-i18n="rateP">رأيك يهمنا: شكاوى واقتراحات على رقمي </span><a href="tel:+966502575887">0502575887</a><span data-i18n="rateP2"> أو واتساب.</span></p><div class="actions"><a class="btn" href="https://wa.me/966502575887?text=عندي%20اقتراح" data-i18n="btnSuggest">اقتراح عبر واتساب</a><a class="btn" href="https://wa.me/966502575887?text=عندي%20شكوى" data-i18n="btnComplaint">شكوى عبر واتساب</a><a class="btn" href="mailto:nawafmsm18@gmail.com?subject=شكوى%20أو%20اقتراح">شكوى أو اقتراح عبر الإيميل</a></div></section><section class="card" style="margin-top:18px"><h2 data-i18n="tryH">جرّب النظام بنفسك</h2><p data-i18n="tryP">أضف طلباً من النموذج وسيظهر تصنيفه ومتابعته في لوحة تحكم الإدارة.</p><h3>Automation Calculator</h3><label data-i18n="calcNLabel">طلبات يومياً</label><input id="calcN" type="number" value="20"><label data-i18n="calcMLabel">دقائق لكل طلب يدوياً</label><input id="calcM" type="number" value="10"><button onclick="document.getElementById('calcR').textContent=T('calcSave')+' '+Math.round(document.getElementById('calcN').value*document.getElementById('calcM').value*22/60*0.7)+' '+T('calcHours')" data-i18n="calcBtn">احسب الوقت الموفر</button><p id="calcR"></p></section>
-<section class="card" style="margin-top:18px"><h2>AI Assistant — متاح الآن</h2><p data-i18n="assistantP">محادثة استشارة خاصة داخل الموقع تجيب عن استفساراتك، وإن تعذرت إجابة موثوقة تنشئ طلب متابعة داخلياً لدى إدارة المنصة دون مشاركته مع الشركات.</p><a class="btn" href="/consultation">ابدأ الاستشارة الذكية</a></section>
-<section class="card" style="margin-top:18px"><h2>Case Studies</h2><p data-i18n="caseP">مثال توضيحي: طلبات صيانة تضيع بين المكالمات. الحل المقترح: استقبال وتصنيف ولوحة متابعة للإدارة.</p></section>
-<section class="card" style="margin-top:18px"><h2>API Integrations</h2><p data-i18n="apiP">تكاملات API مع أنظمة الشركات — قيد التطوير، غير متاحة حالياً.</p></section><section class="card" style="margin-top:18px"><h2 data-i18n="labH">AI Lab 🧪 المختبر التقني</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033">AI Customer Support Agent</div><div class="svc" style="background:#f7f9fc;color:#172033">Smart Lead Classification</div><div class="svc" style="background:#f7f9fc;color:#172033">Network Incident Reporting Assistant</div><div class="svc" style="background:#f7f9fc;color:#172033">Automated Technical Reports</div><div class="svc" style="background:#f7f9fc;color:#172033">AI Document Analyzer</div></div><p class="note" data-i18n="labNote">تجارب تقنية ننفذها ونطوّرها باستمرار.</p></section><section class="card" style="margin-top:18px"><h2 data-i18n="valueH">أقسام ترفع قيمة الموقع</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033"><b>AI Assistant</b><br><span data-i18n="valAssistantD">متاح الآن: استشارة خاصة داخل الموقع</span></div><div class="svc" style="background:#f7f9fc;color:#172033"><b>Automation Studio</b><br><span data-i18n="valStudioD">قيد التطوير — غير متاح حالياً</span></div><div class="svc" style="background:#f7f9fc;color:#172033"><b>Business Intelligence</b><br><span data-i18n="valBiD">قيد التطوير — غير متاح حالياً</span></div><div class="svc" style="background:#f7f9fc;color:#172033"><b>Document Intelligence</b><br><span data-i18n="valDocD">قيد التطوير — غير متاح حالياً</span></div><div class="svc" style="background:#f7f9fc;color:#172033"><b>Developer Portal</b><br><span data-i18n="valDevD">قيد التطوير — غير متاح حالياً</span></div><div class="svc" style="background:#f7f9fc;color:#172033"><b>Client Portal</b><br><span data-i18n="valClientD">متاح الآن: حساب عميل ومتابعة الطلبات</span></div></div></section>
-<section class="card" style="margin-top:18px"><h2 data-i18n="commercialH">إضافات تجارية</h2><div class="actions"><a class="btn" href="#leadForm">اطلب حلاً تقنياً</a><span class="tag">ROI Calculator</span><span class="tag">Pricing</span><span class="tag">Industries</span><span class="tag">Careers</span><span class="tag" data-i18n="blogTag">مدونة تقنية</span></div></section>
-<section class="card" style="margin-top:18px"><h2 data-i18n="skillsH">مهاراتنا عملياً (تجارب قيد التطوير)</h2><div class="services"><div class="svc" style="background:#eaf7f0;color:#172033">AI Agent Playground</div><div class="svc" style="background:#eaf7f0;color:#172033">API Integration Demo</div><div class="svc" style="background:#eaf7f0;color:#172033">Workflow Builder</div><div class="svc" style="background:#eaf7f0;color:#172033">Technical Case Studies</div><div class="svc" style="background:#eaf7f0;color:#172033">System Architecture</div><div class="svc" style="background:#eaf7f0;color:#172033">Live Demo</div></div></section><section class="card" style="margin-top:18px"><h2>Saudi Business AI Labs 🧪</h2><p data-i18n="labsP">مختبر مفتوح لتجاربنا في AI Agents وFDE والأتمتة — واجهتنا التقنية أمام العملاء ومسؤولي التوظيف.</p><p><span class="tag" data-i18n="tagReadyLead">جاهز للتجربة: Smart Lead Management Agent</span> <span class="tag" data-i18n="tagReadySite">جاهز: الموقع والهوية واللغات الثلاث</span> <span class="tag" data-i18n="tagDevAssistant">متاح الآن: AI Assistant</span> <span class="tag" data-i18n="tagDevPortal">قيد التطوير: Developer Portal</span> <span class="tag" data-i18n="tagDevClient">متاح الآن: Client Portal</span> <span class="tag" data-i18n="tagLaterPay">الاشتراكات والدفع: بانتظار اعتماد الباقات واختبار Sandbox</span></p></section><section class="card" style="margin-top:18px"><h2>Intelligent Solutions. Real Business Impact.</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033"><b>01 Company</b><br>Home · About · Services · Industries · Contact</div><div class="svc" style="background:#f7f9fc;color:#172033"><b>02 Products</b><br>Lead Management · AI Assistant · Document Intelligence · Business Analytics</div><div class="svc" style="background:#f7f9fc;color:#172033"><b>03 AI Lab</b><br>AI Agents · Automation · Experiments · Live Demos</div><div class="svc" style="background:#f7f9fc;color:#172033"><b>04 Platform</b><br>Client Portal · Developer Portal · Documentation · Account</div></div><p class="note" data-i18n="roadmapNote">وكالة تقنية ومنصة SaaS — للشركات الصغيرة والمتوسطة أولاً، ثم الاتصالات والمقاولات والهندسة.</p></section><section class="card" style="margin-top:18px"><h2 data-i18n="revH">نموذج الدخل</h2><p><b>AI Agency:</b><span data-i18n="revAgency"> رسوم تنفيذ وتخصيص الحلول للشركات.</span></p><p><b>SaaS Platform:</b><span data-i18n="revSaas"> اشتراكات شهرية أو سنوية للمنتجات.</span></p><p class="note" data-i18n="revNote">الأسعار النهائية بعد اختبار المنتج ومعرفة تكلفة التشغيل وقيمته للعملاء.</p></section></main><script>
+<section class="card" style="margin-top:18px"><h2 data-i18n="privacy">خصوصيتك محفوظة 🔒</h2><p data-i18n="privacyP">بياناتك تستخدم فقط لمتابعة طلبك والتواصل معك، وتُحفظ لدى مزودي الاستضافة وقاعدة البيانات لتشغيل الخدمة، وقد يُحلَّل طلبك عبر مزود ذكاء اصطناعي خارجي (Groq) عند تفعيله، ولا نبيعها أو نشاركها لأغراض تسويقية.</p></section><section class="card" style="margin-top:18px"><h2 data-i18n="rateH">قيّم خدمتنا ⭐</h2><p><span data-i18n="rateP">رأيك يهمنا: شكاوى واقتراحات على رقمي </span><a href="tel:+966502575887">0502575887</a><span data-i18n="rateP2"> أو واتساب.</span></p><div class="actions"><a class="btn" href="https://wa.me/966502575887?text=عندي%20اقتراح" data-i18n="btnSuggest">اقتراح عبر واتساب</a><a class="btn" href="https://wa.me/966502575887?text=عندي%20شكوى" data-i18n="btnComplaint">شكوى عبر واتساب</a><a class="btn" href="mailto:nawafmsm18@gmail.com?subject=شكوى%20أو%20اقتراح">شكوى أو اقتراح عبر الإيميل</a></div></section>
+<section class="card" style="margin-top:18px"><h2>مساعد عربي وإنجليزي — متاح الآن</h2><p data-i18n="assistantP">محادثة استشارة خاصة داخل الموقع تجيب عن استفساراتك، وإن تعذرت إجابة موثوقة تنشئ طلب متابعة داخلياً لدى إدارة المنصة دون مشاركته مع الشركات.</p><a class="btn" href="/consultation">اسأل المساعد داخل الموقع</a></section>
+
+<section class="card" style="margin-top:18px"><h2 data-i18n="valueH">أدوات المنصة المتاحة الآن</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033"><b>AI Assistant</b><br><span data-i18n="valAssistantD">متاح الآن: استشارة خاصة داخل الموقع</span></div><a class="svc" href="/automation-studio" style="background:#f7f9fc;color:#172033;text-decoration:none"><b>Automation Studio</b><br><span data-i18n="valStudioD">متاح الآن: قواعد أتمتة محفوظة قابلة للتشغيل على الطلبات</span></a><a class="svc" href="/business-intelligence" style="background:#f7f9fc;color:#172033;text-decoration:none"><b>Business Intelligence</b><br><span data-i18n="valBiD">متاح الآن: مؤشرات ورسوم من بيانات طلباتك الفعلية</span></a><a class="svc" href="/document-intelligence" style="background:#f7f9fc;color:#172033;text-decoration:none"><b>Document Intelligence</b><br><span data-i18n="valDocD">متاح الآن: تحليل نص أو ملف نصي أو PDF وحفظه خاصاً</span></a><a class="svc" href="/developer-portal" style="background:#f7f9fc;color:#172033;text-decoration:none"><b>Developer Portal</b><br><span data-i18n="valDevD">متاح الآن: مفاتيح واجهة برمجية وتوثيق ونقطة اختبار</span></a><div class="svc" style="background:#f7f9fc;color:#172033"><b>Client Portal</b><br><span data-i18n="valClientD">متاح الآن: حساب عميل ومتابعة الطلبات</span></div></div></section>
+
+</main><script>
 const $=s=>document.querySelector(s);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let LEADS=[];function copyFollowUp(id){let x=LEADS.find(l=>l.id===id);if(x)copyText(x.follow_up||'');}function copySuggested(id){let x=LEADS.find(l=>l.id===id);let ai=x&&x.ai_analysis;if(typeof ai==='string'){try{ai=JSON.parse(ai);}catch(e){ai=null;}}if(ai)copyText(ai.suggested_response||'');}
@@ -2041,9 +2043,9 @@ function syncReqType(){let t=$('#requestType').value;let consult=t==='consultati
 $('#requestType').addEventListener('change',syncReqType);syncReqType();
 $('#leadForm').addEventListener('submit',async e=>{e.preventDefault();let btn=e.target.querySelector('button[type=submit]');if(btn.disabled)return;btn.disabled=true;try{let data=Object.fromEntries(new FormData(e.target));data.consent_given=$('#consentCheck').checked;data.consent_language=localStorage.getItem('lang')||'ar';let r=await fetch('/api/leads',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok){$('#toast').textContent=T('toastErr');return;}let out=await r.json();e.target.reset();syncReqType();$('#toast').textContent=T(out.customer_notice==='consultation_private'?'toastConsult':out.customer_notice==='shared_with_matching_companies'?'toastShared':out.customer_notice==='saved_no_matching_company'?'toastNoMatch':out.customer_notice==='saved_pending_review'?'toastPendingReview':'toastNotShared');let cs=out.customer_summary||{};let sb=$('#summaryBox');sb.style.display='';sb.textContent=[T('sumTitle'),T('sumSpecialty')+': '+(cs.specialty||'-'),T('sumType')+': '+T(cs.request_type==='complaint'?'reqComplaint':cs.request_type==='consultation'?'reqConsult':'reqService'),T('sumPriority')+': '+(cs.priority||'-'),T('sumSummary')+': '+(cs.summary||'-'),T('sumStatus')+': '+(cs.status||'-'),T('sumSharing')+': '+(!cs.consent_given?T('sumNotShared'):cs.shared?T('sumShared')+' ('+(cs.shared_with_count||0)+'/'+(cs.max_companies||3)+')':cs.distribution_reason==='no_matching_company'?T('sumNoMatch'):T('sumPendingReview'))].join(' | ');load();}finally{btn.disabled=false;}});load();
 const I18N={
-ar:{welcome:'أهلاً وسهلاً بك 👋',hero:'نربط العميل بالشركة… ونسرّع العمل',home:'الرئيسية',services:'الخدمات',products:'منتجاتنا',projects:'المشاريع',contact:'تواصل معنا',req:'طلباتي',plans:'خطط الاشتراك للشركات',addLead:'إضافة طلب عميل جديد',leads:'طلبات العملاء',name:'اسم العميل *',phone:'رقم التواصل *',company:'الشركة',service:'الخدمة المطلوبة *',details:'تفاصيل الطلب',submit:'تحليل الطلب وتسجيله',consult:'اطلب استشارة مجانية',export:'تصدير CSV',total:'كل الطلبات',high:'أولوية عالية',open:'طلبات مفتوحة',how:'كيف يشتغل؟',faq:'أسئلة شائعة',privacy:'خصوصيتك محفوظة 🔒',login:'تسجيل دخول الشركات',brandSub:"مساعد ذكي لإدارة العملاء ومتابعة الطلبات",mvp:"نسخة تجريبية · MVP 0.1",heroP:"استشارات ذكية، تحليل الاحتياجات التقنية، تقديم طلبات الخدمات والشكاوى، ربطها بالشركات المناسبة بموافقة العميل، ومتابعتها وإدارتها.",svcAgents:"🤖 وكلاء ذكاء اصطناعي (تجريبي)",svcAuto:"⚙️ أتمتة الأعمال",svcCust:"👥 إدارة العملاء",svcReports:"📊 تقارير ذكية (قيد التطوير)",svcEng:"🏗️ حلول للشركات الهندسية",svcIntegrate:"🔗 ربط الأنظمة والتطبيقات",svcData:"🗄️ تخزين وإدارة بيانات العملاء",svcCustAuto:"🤝 أتمتة إجراءات العميل",homeP:"شركة تقنية متخصصة في حلول الذكاء الاصطناعي وأتمتة الأعمال للشركات السعودية: خدماتنا وحلولنا تقلل العمل اليدوي وتسرّع العمليات وتحسّن خدمة العملاء.",srvAuto:"أتمتة العمليات",srvDev:"تطوير الأنظمة",srvApi:"ربط API",productsP:" — وكيل ذكي يستقبل طلبات العملاء ويصنفها ويساعد الإدارة في متابعتها، أول أنظمتنا والقادم أكثر.",projectsP:" يستقبل الطلب، يصنفه حسب النوع والأولوية، يصل للإدارة لمراجعته والتواصل مع العميل. التقنيات: Python، FastAPI، ذكاء اصطناعي، قواعد بيانات.",projectsT:"نظام إدارة طلبات العملاء الذكي:",formNote:"يتم تصنيف الطلب وتحديد أولويته وإنشاء مسودة متابعة عربية تلقائياً. لا يتم إرسال أي رسالة للعميل.",reqP:"طلباتك المسجلة تظهر هنا وفي قائمة الطلبات أعلاه، وتقدر تتابع حالتها أول بأول.",how1:"1️⃣ العميل يرسل طلبه",how2:"2️⃣ نصنفه تلقائياً",how3:"3️⃣ يوصل الشركة جاهز",how4:"4️⃣ الإدارة تراجع وتتواصل",faq1:"هل التجربة مجانية؟ نعم أسبوع بدون التزام.",faq2:"لمن الخدمة؟ للشركات وأصحاب الشركات.",faq3:"كيف أبدأ؟ ابدأ الاستشارة الذكية أو قدم طلب خدمة من داخل الموقع.",planFreeT:"تجربة مجانية",planFree1:"أسبوع كامل",planFree2:"بدون التزام",planBasicT:"الأساسية",planBasic1:"استقبال وتصنيف الطلبات",planBasic2:"لوحة متابعة",planProT:"الاحترافية",planPro1:"تقارير يومية (قيد التطوير)",planPro2:"أتمتة متقدمة",plansNote:"اشتراك الشركات يدار من داخل المنصة بعد اعتماد الباقة وسعرها.",satH:"رضا العميل هو الأهم 💚",satP:"عميلنا العزيز، رضاك هدفنا الأول، وملاحظاتك تساعدنا نطوّر خدمتنا. للشكاوى تواصل مباشرة: ",contactP:"الاستشارة وطلب الخدمة داخل الموقع فقط؛ الواتساب والإيميل للشكاوى والاقتراحات فقط.",btnWhats:"واتساب",btnEmail:"الإيميل",btnCall:"اتصال",btnLinked:"لينكدإن",founder:"المهندس نواف محمد سعد — مؤسس Saudi Business AI",privacyP:"بياناتك تستخدم فقط لمتابعة طلبك والتواصل معك، وتُحفظ لدى مزودي الاستضافة وقاعدة البيانات لتشغيل الخدمة، وقد يُحلَّل طلبك عبر مزود ذكاء اصطناعي خارجي (Groq) عند تفعيله، ولا نبيعها أو نشاركها لأغراض تسويقية.",rateH:"قيّم خدمتنا ⭐",rateP:"رأيك يهمنا: شكاوى واقتراحات على رقمي ",rateP2:" أو واتساب.",btnSuggest:"إرسال اقتراح",btnComplaint:"إرسال شكوى",tryH:"جرّب النظام بنفسك",tryP:"أضف طلباً من النموذج وسيظهر تصنيفه ومتابعته في لوحة تحكم الإدارة.",calcNLabel:"طلبات يومياً",calcMLabel:"دقائق لكل طلب يدوياً",calcBtn:"احسب الوقت الموفر",calcSave:"توفر تقريباً",calcHours:"ساعة شهرياً",assistantP:"محادثة استشارة خاصة داخل الموقع، وطلب متابعة داخلي عند تعذر إجابة موثوقة.",caseP:"مثال توضيحي: طلبات صيانة تضيع بين المكالمات. الحل المقترح: استقبال وتصنيف ولوحة متابعة للإدارة.",apiP:"تكاملات API مع أنظمة الشركات — قيد التطوير، غير متاحة حالياً.",labH:"AI Lab 🧪 المختبر التقني",labNote:"تجارب تقنية ننفذها ونطوّرها باستمرار.",valueH:"أقسام ترفع قيمة الموقع",valAssistantD:"متاح الآن: استشارة خاصة داخل الموقع",valStudioD:"قيد التطوير — غير متاح حالياً",valBiD:"قيد التطوير — غير متاح حالياً",valDocD:"قيد التطوير — غير متاح حالياً",valDevD:"قيد التطوير — غير متاح حالياً",valClientD:"متاح الآن: حساب عميل ومتابعة الطلبات",commercialH:"إضافات تجارية",blogTag:"مدونة تقنية",skillsH:"مهاراتنا عملياً (تجارب قيد التطوير)",labsP:"مختبر مفتوح لتجاربنا في AI Agents وFDE والأتمتة — واجهتنا التقنية أمام العملاء ومسؤولي التوظيف.",tagReadyLead:"جاهز للتجربة: Smart Lead Management Agent",tagReadySite:"جاهز: الموقع والهوية واللغات الثلاث",tagDevAssistant:"متاح الآن: AI Assistant",tagDevPortal:"قيد التطوير: Developer Portal",tagDevClient:"متاح الآن: Client Portal",tagLaterPay:"الاشتراكات والدفع: بانتظار اعتماد الباقات واختبار Sandbox",roadmapNote:"وكالة تقنية ومنصة SaaS — للشركات الصغيرة والمتوسطة أولاً، ثم الاتصالات والمقاولات والهندسة.",revH:"نموذج الدخل",revAgency:" رسوم تنفيذ وتخصيص الحلول للشركات.",revSaas:" اشتراكات شهرية أو سنوية للمنتجات.",revNote:"الأسعار النهائية بعد اختبار المنتج ومعرفة تكلفة التشغيل وقيمته للعملاء.",phName:"مثال: أحمد محمد",phPhone:"05xxxxxxxx",phCompany:"اسم الشركة (اختياري)",phService:"مثال: تمديد ألياف / صيانة شبكة",phDetails:"اكتب وصفاً مختصراً للطلب، وهل يوجد انقطاع أو حالة عاجلة؟",phSearch:"ابحث بالاسم أو الخدمة أو الشركة…",empty:"لا توجد طلبات بعد. أضف أول طلب لتجربة النظام.",normal:"عادي",noCompany:"بدون شركة",category:"التصنيف",statusLabel:"الحالة",changeStatus:"تغيير الحالة",stNew:"جديد",stProgress:"قيد المعالجة",stWaiting:"بانتظار العميل",stClosed:"مغلق",copyDraft:"نسخ مسودة المتابعة",copied:"تم نسخ مسودة المتابعة",toastErr:"تعذر حفظ الطلب. تحقق من البيانات.",toastOk:"تم تحليل الطلب وتسجيله بنجاح."},
-en:{welcome:'Welcome 👋',hero:'We connect customers to companies and speed up work',home:'Home',services:'Services',products:'Products',projects:'Projects',contact:'Contact',req:'My Requests',plans:'Subscription Plans',addLead:'Add a New Customer Request',leads:'Customer Requests',name:'Customer Name *',phone:'Phone *',company:'Company',service:'Requested Service *',details:'Request Details',submit:'Analyze and Save Request',consult:'Request a Free Consultation',export:'Export CSV',total:'All Requests',high:'High Priority',open:'Open Requests',how:'How It Works',faq:'FAQ',privacy:'Your Privacy Is Protected 🔒',login:'Company Login',brandSub:"Smart assistant for customer management and request follow-up",mvp:"Trial version · MVP 0.1",heroP:"Smart consultations, technical-needs analysis, service requests and complaints, routing to suitable companies with customer consent, and request tracking and management.",svcAgents:"🤖 AI Agents (experimental)",svcAuto:"⚙️ Business Automation",svcCust:"👥 Customer Management",svcReports:"📊 Smart Reports (in development)",svcEng:"🏗️ Solutions for Engineering Companies",svcIntegrate:"🔗 Systems and App Integration",svcData:"🗄️ Customer Data Storage and Management",svcCustAuto:"🤝 Customer Process Automation",homeP:"A technology company specializing in AI solutions and business automation for Saudi companies: our services and solutions reduce manual work, speed up operations, and improve customer service.",srvAuto:"Process Automation",srvDev:"Systems Development",srvApi:"API Integration",productsP:" — a smart agent that receives and classifies customer requests and helps the admin follow them up; our first system, with more to come.",projectsP:" Receives the request, classifies it by type and priority, delivers it to the admin for review and customer follow-up. Technologies: Python, FastAPI, AI, databases.",projectsT:"Smart Customer Request Management System:",formNote:"The request is classified, prioritized, and an Arabic follow-up draft is created automatically. No message is sent to the customer.",reqP:"Your registered requests appear here and in the requests list above, and you can track their status as it updates.",how1:"1️⃣ The customer sends the request",how2:"2️⃣ We classify it automatically",how3:"3️⃣ It reaches the company ready",how4:"4️⃣ The admin reviews and follows up",faq1:"Is the trial free? Yes, one week with no commitment.",faq2:"Who is the service for? Companies and company owners.",faq3:"How do I start? Start the smart consultation or submit a service request inside the site.",planFreeT:"Free Trial",planFree1:"One full week",planFree2:"No commitment",planBasicT:"Basic",planBasic1:"Receive and classify requests",planBasic2:"Follow-up dashboard",planProT:"Professional",planPro1:"Daily reports (in development)",planPro2:"Advanced automation",plansNote:"Company subscriptions are managed inside the platform after plan and price approval.",satH:"Customer Satisfaction Comes First 💚",satP:"Dear customer, your satisfaction is our first goal, and your feedback helps us improve our service. For complaints, contact us directly: ",contactP:"Consultations and service requests are inside the site only; WhatsApp and email are only for complaints and suggestions.",btnWhats:"WhatsApp",btnEmail:"Email",btnCall:"Call",btnLinked:"LinkedIn",founder:"Eng. Nawaf Mohammed Saad — Founder of Saudi Business AI",privacyP:"Your data is used only to follow up your request and contact you; it is stored with our hosting and database providers to run the service, your request may be analyzed via an external AI provider (Groq) when enabled, and we do not sell it or share it for marketing.",rateH:"Rate Our Service ⭐",rateP:"Your opinion matters: complaints and suggestions on my number ",rateP2:" or WhatsApp.",btnSuggest:"Send a Suggestion",btnComplaint:"Send a Complaint",tryH:"Try the System Yourself",tryP:"Add a request from the form and its classification and follow-up will appear in the admin dashboard.",calcNLabel:"Requests per day",calcMLabel:"Minutes per manual request",calcBtn:"Calculate Time Saved",calcSave:"You save approximately",calcHours:"hours per month",assistantP:"A private in-site consultation chat, with an internal follow-up when a reliable answer is unavailable.",caseP:"Illustrative example: maintenance requests get lost between calls. Proposed solution: intake, classification, and an admin follow-up dashboard.",apiP:"API integrations with company systems — in development, not available yet.",labH:"AI Lab 🧪 Technology Lab",labNote:"Technical experiments we build and continuously develop.",valueH:"Sections That Raise the Site Value",valAssistantD:"Available now: private in-site consultation",valStudioD:"In development — not available yet",valBiD:"In development — not available yet",valDocD:"In development — not available yet",valDevD:"In development — not available yet",valClientD:"Available now: customer account and request tracking",commercialH:"Commercial Additions",blogTag:"Tech Blog",skillsH:"Our Skills in Practice (experiments in development)",labsP:"An open lab for our experiments in AI Agents, FDE, and automation — our technical front for customers and recruiters.",tagReadyLead:"Ready to try: Smart Lead Management Agent",tagReadySite:"Ready: website, identity, and three languages",tagDevAssistant:"Available now: AI Assistant",tagDevPortal:"In development: Developer Portal",tagDevClient:"Available now: Client Portal",tagLaterPay:"Subscriptions/payment: awaiting plan approval and Sandbox testing",roadmapNote:"A tech agency and SaaS platform — for small and medium companies first, then telecommunications, contracting, and engineering.",revH:"Revenue Model",revAgency:" Implementation and customization fees for company solutions.",revSaas:" Monthly or annual product subscriptions.",revNote:"Final pricing comes after testing the product and knowing its operating cost and value to customers.",phName:"e.g. Ahmed Mohammed",phPhone:"05xxxxxxxx",phCompany:"Company name (optional)",phService:"e.g. Fiber installation / Network maintenance",phDetails:"Write a brief description of the request; is there an outage or urgent case?",phSearch:"Search by name, service, or company…",empty:"No requests yet. Add the first request to try the system.",normal:"Normal",noCompany:"No company",category:"Category",statusLabel:"Status",changeStatus:"Change status",stNew:"New",stProgress:"In Progress",stWaiting:"Waiting for Customer",stClosed:"Closed",copyDraft:"Copy Follow-up Draft",copied:"Follow-up draft copied",toastErr:"Could not save the request. Check the data.",toastOk:"Request analyzed and saved successfully."},
-zh:{welcome:'欢迎 👋',hero:'连接客户与公司，加快工作',home:'首页',services:'服务',products:'我们的产品',projects:'项目',contact:'联系我们',req:'我的请求',plans:'订阅计划',addLead:'添加新客户请求',leads:'客户请求',name:'客户姓名 *',phone:'联系电话 *',company:'公司',service:'所需服务 *',details:'请求详情',submit:'分析并保存请求',consult:'申请免费咨询',export:'导出 CSV',total:'全部请求',high:'高优先级',open:'未关闭请求',how:'如何运作？',faq:'常见问题',privacy:'您的隐私受到保护 🔒',login:'企业登录',brandSub:"用于客户管理和请求跟进的智能助手",mvp:"试用版 · MVP 0.1",heroP:"智能咨询、技术需求分析、服务请求和投诉、经客户同意后分配给合适的企业，以及请求跟踪和管理。",svcAgents:"🤖 AI 智能体（实验性）",svcAuto:"⚙️ 业务自动化",svcCust:"👥 客户管理",svcReports:"📊 智能报告",svcEng:"🏗️ 工程公司解决方案",svcIntegrate:"🔗 系统与应用集成",svcData:"🗄️ 客户数据存储与管理",svcCustAuto:"🤝 客户流程自动化",homeP:"一家专注于为沙特公司提供 AI 解决方案和业务自动化的科技公司：我们的服务和解决方案可减少手工工作、加快运营并提升客户服务。",srvAuto:"流程自动化",srvDev:"系统开发",srvApi:"API 集成",productsP:" — 一个自动接收、分类并跟进客户请求的智能体；这是我们的第一个系统，未来还会有更多。",projectsP:" 接收请求，按类型和优先级分类，交付给管理员审核并跟进客户。技术：Python、FastAPI、AI、数据库。",projectsT:"智能客户请求管理系统：",formNote:"系统会自动对请求分类、确定优先级并生成阿拉伯语跟进草稿。不会向客户发送任何消息。",reqP:"您已登记的请求会显示在这里和上方的请求列表中，您可以随时跟踪其状态。",how1:"1️⃣ 客户发送请求",how2:"2️⃣ 我们自动分类",how3:"3️⃣ 以就绪状态送达公司",how4:"4️⃣ 管理员审核并跟进",faq1:"试用免费吗？是的，一周且无任何承诺。",faq2:"服务面向谁？公司和公司所有者。",faq3:"如何开始？在站内开始智能咨询或提交服务请求。",planFreeT:"免费试用",planFree1:"整整一周",planFree2:"无承诺",planBasicT:"基础版",planBasic1:"接收并分类请求",planBasic2:"跟进仪表板",planProT:"专业版",planPro1:"每日报告",planPro2:"高级自动化",plansNote:"企业订阅在套餐和价格批准后于平台内管理。",satH:"客户满意最重要 💚",satP:"亲爱的客户，您的满意是我们的首要目标，您的反馈有助于我们改进服务。如有投诉，请直接联系：",contactP:"咨询和服务请求仅在站内进行；WhatsApp 和电子邮件仅用于投诉和建议。",btnWhats:"WhatsApp",btnEmail:"电子邮件",btnCall:"致电",btnLinked:"领英",founder:"工程师 Nawaf Mohammed Saad — Saudi Business AI 创始人",privacyP:"您的数据仅用于跟进您的请求并与您联系；数据存储于我们的托管和数据库服务商处以运行服务，启用时您的请求可能通过外部 AI 服务商（Groq）进行分析，我们不会出售或将其用于营销。",rateH:"评价我们的服务 ⭐",rateP:"您的意见很重要：投诉和建议请拨打我的号码 ",rateP2:" 或通过 WhatsApp。",btnSuggest:"发送建议",btnComplaint:"发送投诉",tryH:"亲自试用系统",tryP:"通过表单添加请求，其分类和跟进情况将显示在管理仪表板中。",calcNLabel:"每日请求数",calcMLabel:"每个手动请求的分钟数",calcBtn:"计算节省的时间",calcSave:"您大约可节省",calcHours:"小时/月",assistantP:"站内私人咨询聊天；无法可靠回答时创建内部跟进。",caseP:"问题：维护请求在通话之间丢失。解决方案：自动接收与分类、跟进仪表板和每日报告。",apiP:"与公司系统的 API 集成——开发中，尚不可用。",labH:"AI Lab 🧪 技术实验室",labNote:"我们持续构建和开发的技术实验。",valueH:"提升网站价值的板块",valAssistantD:"现已可用：站内私人咨询",valStudioD:"开发中——尚不可用",valBiD:"开发中——尚不可用",valDocD:"开发中——尚不可用",valDevD:"开发中——尚不可用",valClientD:"现已可用：客户账户和请求跟踪",commercialH:"商业附加功能",blogTag:"技术博客",skillsH:"我们的实践技能",labsP:"一个开放实验室，展示我们在 AI 智能体、FDE 和自动化方面的实验——我们面向客户和招聘人员的科技窗口。",tagReadyLead:"已就绪：Smart Lead Management Agent",tagReadySite:"已就绪：网站、品牌形象和三种语言",tagDevAssistant:"现已可用：AI Assistant",tagDevPortal:"开发中：Developer Portal",tagDevClient:"现已可用：Client Portal",tagLaterPay:"订阅/支付：等待套餐批准和 Sandbox 测试",roadmapNote:"一家科技机构和 SaaS 平台——先服务中小企业，然后扩展到电信、承包和工程领域。",revH:"收入模式",revAgency:" 为公司解决方案收取实施和定制费用。",revSaas:" 产品的月度或年度订阅。",revNote:"最终定价将在产品测试并了解其运营成本和客户价值后确定。",phName:"例如：Ahmed Mohammed",phPhone:"05xxxxxxxx",phCompany:"公司名称（可选）",phService:"例如：光纤安装 / 网络维护",phDetails:"请简要描述请求；是否有中断或紧急情况？",phSearch:"按姓名、服务或公司搜索…",empty:"暂无请求。添加第一个请求来试用系统。",normal:"普通",noCompany:"无公司",category:"分类",statusLabel:"状态",changeStatus:"更改状态",stNew:"新建",stProgress:"处理中",stWaiting:"等待客户",stClosed:"已关闭",copyDraft:"复制跟进草稿",copied:"跟进草稿已复制",toastErr:"无法保存请求。请检查数据。",toastOk:"请求已成功分析并保存。"}};
+ar:{welcome:'',hero:'نربط العميل بالشركة… ونسرّع العمل',home:'الرئيسية',services:'الخدمات',products:'منتجاتنا',projects:'المشاريع',contact:'تواصل معنا',req:'طلباتي',plans:'خطط الاشتراك للشركات',addLead:'إضافة طلب عميل جديد',leads:'طلبات العملاء',name:'اسم العميل *',phone:'رقم التواصل *',company:'الشركة',service:'الخدمة المطلوبة *',details:'تفاصيل الطلب',submit:'تحليل الطلب وتسجيله',consult:'اطلب استشارة مجانية',export:'تصدير CSV',total:'كل الطلبات',high:'أولوية عالية',open:'طلبات مفتوحة',how:'كيف يعمل؟',faq:'أسئلة شائعة',privacy:'خصوصيتك محفوظة 🔒',login:'تسجيل دخول الشركات',brandSub:"مساعد ذكي لإدارة العملاء ومتابعة الطلبات",mvp:"منصة عاملة · إصدار 0.1",heroP:"استشارات ذكية، تحليل الاحتياجات التقنية، تقديم طلبات الخدمات والشكاوى، ربطها بالشركات المناسبة بموافقة العميل، ومتابعتها وإدارتها.",svcAgents:"🤖 استشارات ذكية داخل الموقع",svcAuto:"⚙️ أتمتة الأعمال",svcCust:"👥 إدارة العملاء",svcReports:"📊 ذكاء أعمال من بيانات فعلية",svcEng:"🏗️ حلول للشركات الهندسية",svcIntegrate:"🔗 ربط الأنظمة والتطبيقات",svcData:"🗄️ تخزين وإدارة بيانات العملاء",svcCustAuto:"🤝 أتمتة إجراءات العميل",homeP:"شركة تقنية متخصصة في حلول الذكاء الاصطناعي وأتمتة الأعمال للشركات السعودية: خدماتنا وحلولنا تقلل العمل اليدوي وتسرّع العمليات وتحسّن خدمة العملاء.",srvAuto:"أتمتة العمليات",srvDev:"تطوير الأنظمة",srvApi:"ربط API",productsP:" — وكيل ذكي يستقبل طلبات العملاء ويصنفها ويساعد الإدارة في متابعتها، أول أنظمتنا والقادم أكثر.",projectsP:" يستقبل الطلب، يصنفه حسب النوع والأولوية، يصل للإدارة لمراجعته والتواصل مع العميل. التقنيات: Python، FastAPI، ذكاء اصطناعي، قواعد بيانات.",projectsT:"نظام إدارة طلبات العملاء الذكي:",formNote:"يتم تصنيف الطلب وتحديد أولويته وإنشاء مسودة متابعة عربية تلقائياً. لا يتم إرسال أي رسالة للعميل.",reqP:"طلباتك المسجلة تظهر هنا وفي قائمة الطلبات أعلاه، وتقدر تتابع حالتها أول بأول.",how1:"1️⃣ العميل يرسل طلبه",how2:"2️⃣ نصنفه تلقائياً",how3:"3️⃣ يصل إلى الشركة جاهزاً",how4:"4️⃣ تراجع الإدارة الطلب وتتابع حالته",faq1:"هل التجربة مجانية؟ نعم أسبوع بدون التزام.",faq2:"لمن المنصة؟ للزوار والعملاء مجاناً، وللشركات مقدمة الخدمة بالاشتراك.",faq3:"كيف أبدأ؟ ابدأ الاستشارة الذكية أو قدم طلب خدمة من داخل الموقع.",planFreeT:"تجربة مجانية",planFree1:"أسبوع كامل",planFree2:"بدون التزام",planBasicT:"الأساسية",planBasic1:"استقبال وتصنيف الطلبات",planBasic2:"لوحة متابعة",planProT:"الاحترافية",planPro1:"مؤشرات ورسوم فعلية",planPro2:"أتمتة متقدمة",plansNote:"اشتراك الشركات يدار من داخل المنصة بعد اعتماد الباقة وسعرها.",satH:"رضا العميل هو الأهم 💚",satP:"عميلنا العزيز، رضاك هدفنا الأول، وملاحظاتك تساعدنا نطوّر خدمتنا. للشكاوى تواصل مباشرة: ",contactP:"الاستشارة وطلب الخدمة داخل الموقع فقط؛ الواتساب والإيميل للشكاوى والاقتراحات فقط.",btnWhats:"واتساب",btnEmail:"الإيميل",btnCall:"اتصال",btnLinked:"لينكدإن",founder:"المهندس نواف محمد سعد — مؤسس Saudi Business AI",privacyP:"بياناتك تستخدم فقط لمتابعة طلبك والتواصل معك، وتُحفظ لدى مزودي الاستضافة وقاعدة البيانات لتشغيل الخدمة، وقد يُحلَّل طلبك عبر مزود ذكاء اصطناعي خارجي (Groq) عند تفعيله، ولا نبيعها أو نشاركها لأغراض تسويقية.",rateH:"قيّم خدمتنا ⭐",rateP:"رأيك يهمنا: شكاوى واقتراحات على رقمي ",rateP2:" أو واتساب.",btnSuggest:"إرسال اقتراح",btnComplaint:"إرسال شكوى",tryH:"جرّب النظام بنفسك",tryP:"أضف طلباً من النموذج وسيظهر تصنيفه ومتابعته في لوحة تحكم الإدارة.",calcNLabel:"طلبات يومياً",calcMLabel:"دقائق لكل طلب يدوياً",calcBtn:"احسب الوقت الموفر",calcSave:"توفر تقريباً",calcHours:"ساعة شهرياً",assistantP:"مساعد عربي وإنجليزي فعلي داخل الموقع يجاوب عن الخدمات والأسعار المقترحة وطريقة البدء، مع طلب متابعة داخلي عند تعذر إجابة موثوقة.",caseP:"مثال توضيحي: طلبات صيانة تضيع بين المكالمات. الحل المقترح: استقبال وتصنيف ولوحة متابعة للإدارة.",apiP:"بوابة مطورين متاحة الآن بمفاتيح ملخصة وتوثيق ونقطة اختبار مصادقة.",labH:"AI Lab 🧪 المختبر التقني",labNote:"تجارب تقنية ننفذها ونطوّرها باستمرار.",valueH:"أدوات المنصة المتاحة الآن",valAssistantD:"متاح الآن: مساعد عربي وإنجليزي للخدمات والأسعار المقترحة وطريقة البدء",valStudioD:"متاح الآن: قواعد أتمتة محفوظة قابلة للتشغيل على الطلبات",valBiD:"متاح الآن: مؤشرات ورسوم من بيانات طلباتك الفعلية",valDocD:"متاح الآن: تحليل نص أو ملف نصي أو PDF وحفظه خاصاً",valDevD:"متاح الآن: مفاتيح واجهة برمجية وتوثيق ونقطة اختبار",valClientD:"متاح الآن: حساب عميل ومتابعة الطلبات",commercialH:"إضافات تجارية",blogTag:"مدونة تقنية",skillsH:"مهاراتنا عملياً (تجارب قيد التطوير)",labsP:"مختبر مفتوح لتجاربنا في AI Agents وFDE والأتمتة — واجهتنا التقنية أمام العملاء ومسؤولي التوظيف.",tagReadyLead:"جاهز للتجربة: Smart Lead Management Agent",tagReadySite:"جاهز: الموقع والهوية واللغات الثلاث",tagDevAssistant:"متاح الآن: AI Assistant",tagDevPortal:"متاح الآن: Developer Portal",tagDevClient:"متاح الآن: Client Portal",tagLaterPay:"الاشتراكات والدفع: بانتظار اعتماد الباقات واختبار Sandbox",roadmapNote:"وكالة تقنية ومنصة SaaS — للشركات الصغيرة والمتوسطة أولاً، ثم الاتصالات والمقاولات والهندسة.",revH:"نموذج الدخل",revAgency:" رسوم تنفيذ وتخصيص الحلول للشركات.",revSaas:" اشتراكات شهرية أو سنوية للمنتجات.",revNote:"الأسعار النهائية بعد اختبار المنتج ومعرفة تكلفة التشغيل وقيمته للعملاء.",phName:"مثال: أحمد محمد",phPhone:"05xxxxxxxx",phCompany:"اسم الشركة (اختياري)",phService:"مثال: تمديد ألياف / صيانة شبكة",phDetails:"اكتب وصفاً مختصراً للطلب، وهل يوجد انقطاع أو حالة عاجلة؟",phSearch:"ابحث بالاسم أو الخدمة أو الشركة…",empty:"لا توجد طلبات بعد. أضف أول طلب لتجربة النظام.",normal:"عادي",noCompany:"بدون شركة",category:"التصنيف",statusLabel:"الحالة",changeStatus:"تغيير الحالة",stNew:"جديد",stProgress:"قيد المعالجة",stWaiting:"بانتظار العميل",stClosed:"مغلق",copyDraft:"نسخ مسودة المتابعة",copied:"تم نسخ مسودة المتابعة",toastErr:"تعذر حفظ الطلب. تحقق من البيانات.",toastOk:"تم تحليل الطلب وتسجيله بنجاح."},
+en:{welcome:'',hero:'We connect customers to companies and speed up work',home:'Home',services:'Services',products:'Products',projects:'Projects',contact:'Contact',req:'My Requests',plans:'Subscription Plans',addLead:'Add a New Customer Request',leads:'Customer Requests',name:'Customer Name *',phone:'Phone *',company:'Company',service:'Requested Service *',details:'Request Details',submit:'Analyze and Save Request',consult:'Request a Free Consultation',export:'Export CSV',total:'All Requests',high:'High Priority',open:'Open Requests',how:'How It Works',faq:'FAQ',privacy:'Your Privacy Is Protected 🔒',login:'Company Login',brandSub:"Smart assistant for customer management and request follow-up",mvp:"Working platform · Version 0.1",heroP:"Smart consultations, technical-needs analysis, service requests and complaints, routing to suitable companies with customer consent, and request tracking and management.",svcAgents:"🤖 In-site AI consultations",svcAuto:"⚙️ Business Automation",svcCust:"👥 Customer Management",svcReports:"📊 Business intelligence from real data",svcEng:"🏗️ Solutions for Engineering Companies",svcIntegrate:"🔗 Systems and App Integration",svcData:"🗄️ Customer Data Storage and Management",svcCustAuto:"🤝 Customer Process Automation",homeP:"A technology company specializing in AI solutions and business automation for Saudi companies: our services and solutions reduce manual work, speed up operations, and improve customer service.",srvAuto:"Process Automation",srvDev:"Systems Development",srvApi:"API Integration",productsP:" — a smart agent that receives and classifies customer requests and helps the admin follow them up; our first system, with more to come.",projectsP:" Receives the request, classifies it by type and priority, delivers it to the admin for review and customer follow-up. Technologies: Python, FastAPI, AI, databases.",projectsT:"Smart Customer Request Management System:",formNote:"The request is classified, prioritized, and an Arabic follow-up draft is created automatically. No message is sent to the customer.",reqP:"Your registered requests appear here and in the requests list above, and you can track their status as it updates.",how1:"1️⃣ The customer sends the request",how2:"2️⃣ We classify it automatically",how3:"3️⃣ It reaches the company ready",how4:"4️⃣ The admin reviews and follows up",faq1:"Is the trial free? Yes, one week with no commitment.",faq2:"Who is the platform for? Visitors and customers for free, and service-provider companies by subscription.",faq3:"How do I start? Start the smart consultation or submit a service request inside the site.",planFreeT:"Free Trial",planFree1:"One full week",planFree2:"No commitment",planBasicT:"Basic",planBasic1:"Receive and classify requests",planBasic2:"Follow-up dashboard",planProT:"Professional",planPro1:"Live metrics and charts",planPro2:"Advanced automation",plansNote:"Company subscriptions are managed inside the platform after plan and price approval.",satH:"Customer Satisfaction Comes First 💚",satP:"Dear customer, your satisfaction is our first goal, and your feedback helps us improve our service. For complaints, contact us directly: ",contactP:"Consultations and service requests are inside the site only; WhatsApp and email are only for complaints and suggestions.",btnWhats:"WhatsApp",btnEmail:"Email",btnCall:"Call",btnLinked:"LinkedIn",founder:"Eng. Nawaf Mohammed Saad — Founder of Saudi Business AI",privacyP:"Your data is used only to follow up your request and contact you; it is stored with our hosting and database providers to run the service, your request may be analyzed via an external AI provider (Groq) when enabled, and we do not sell it or share it for marketing.",rateH:"Rate Our Service ⭐",rateP:"Your opinion matters: complaints and suggestions on my number ",rateP2:" or WhatsApp.",btnSuggest:"Send a Suggestion",btnComplaint:"Send a Complaint",tryH:"Try the System Yourself",tryP:"Add a request from the form and its classification and follow-up will appear in the admin dashboard.",calcNLabel:"Requests per day",calcMLabel:"Minutes per manual request",calcBtn:"Calculate Time Saved",calcSave:"You save approximately",calcHours:"hours per month",assistantP:"A working Arabic and English in-site assistant for services, proposed prices and how to start, with an internal follow-up when a reliable answer is unavailable.",caseP:"Illustrative example: maintenance requests get lost between calls. Proposed solution: intake, classification, and an admin follow-up dashboard.",apiP:"Developer Portal is available now with hashed API keys, documentation, and an authenticated test endpoint.",labH:"AI Lab 🧪 Technology Lab",labNote:"Technical experiments we build and continuously develop.",valueH:"Platform Tools Available Now",valAssistantD:"Available now: Arabic and English assistant for services, proposed prices and how to start",valStudioD:"Available now: saved automation rules you can run on requests",valBiD:"Available now: metrics and charts from your actual request data",valDocD:"Available now: analyze text, TXT, or PDF and keep it private",valDevD:"Available now: API keys, documentation, and a test endpoint",valClientD:"Available now: customer account and request tracking",commercialH:"Commercial Additions",blogTag:"Tech Blog",skillsH:"Our Skills in Practice (experiments in development)",labsP:"An open lab for our experiments in AI Agents, FDE, and automation — our technical front for customers and recruiters.",tagReadyLead:"Ready to try: Smart Lead Management Agent",tagReadySite:"Ready: website, identity, and three languages",tagDevAssistant:"Available now: AI Assistant",tagDevPortal:"Available now: Developer Portal",tagDevClient:"Available now: Client Portal",tagLaterPay:"Subscriptions/payment: awaiting plan approval and Sandbox testing",roadmapNote:"A tech agency and SaaS platform — for small and medium companies first, then telecommunications, contracting, and engineering.",revH:"Revenue Model",revAgency:" Implementation and customization fees for company solutions.",revSaas:" Monthly or annual product subscriptions.",revNote:"Final pricing comes after testing the product and knowing its operating cost and value to customers.",phName:"e.g. Ahmed Mohammed",phPhone:"05xxxxxxxx",phCompany:"Company name (optional)",phService:"e.g. Fiber installation / Network maintenance",phDetails:"Write a brief description of the request; is there an outage or urgent case?",phSearch:"Search by name, service, or company…",empty:"No requests yet. Add the first request to try the system.",normal:"Normal",noCompany:"No company",category:"Category",statusLabel:"Status",changeStatus:"Change status",stNew:"New",stProgress:"In Progress",stWaiting:"Waiting for Customer",stClosed:"Closed",copyDraft:"Copy Follow-up Draft",copied:"Follow-up draft copied",toastErr:"Could not save the request. Check the data.",toastOk:"Request analyzed and saved successfully."},
+zh:{welcome:'',hero:'连接客户与公司，加快工作',home:'首页',services:'服务',products:'我们的产品',projects:'项目',contact:'联系我们',req:'我的请求',plans:'订阅计划',addLead:'添加新客户请求',leads:'客户请求',name:'客户姓名 *',phone:'联系电话 *',company:'公司',service:'所需服务 *',details:'请求详情',submit:'分析并保存请求',consult:'申请免费咨询',export:'导出 CSV',total:'全部请求',high:'高优先级',open:'未关闭请求',how:'如何运作？',faq:'常见问题',privacy:'您的隐私受到保护 🔒',login:'企业登录',brandSub:"用于客户管理和请求跟进的智能助手",mvp:"运行中的平台 · 0.1 版",heroP:"智能咨询、技术需求分析、服务请求和投诉、经客户同意后分配给合适的企业，以及请求跟踪和管理。",svcAgents:"🤖 站内 AI 咨询",svcAuto:"⚙️ 业务自动化",svcCust:"👥 客户管理",svcReports:"📊 基于真实数据的商业智能",svcEng:"🏗️ 工程公司解决方案",svcIntegrate:"🔗 系统与应用集成",svcData:"🗄️ 客户数据存储与管理",svcCustAuto:"🤝 客户流程自动化",homeP:"一家专注于为沙特公司提供 AI 解决方案和业务自动化的科技公司：我们的服务和解决方案可减少手工工作、加快运营并提升客户服务。",srvAuto:"流程自动化",srvDev:"系统开发",srvApi:"API 集成",productsP:" — 一个自动接收、分类并跟进客户请求的智能体；这是我们的第一个系统，未来还会有更多。",projectsP:" 接收请求，按类型和优先级分类，交付给管理员审核并跟进客户。技术：Python、FastAPI、AI、数据库。",projectsT:"智能客户请求管理系统：",formNote:"系统会自动对请求分类、确定优先级并生成阿拉伯语跟进草稿。不会向客户发送任何消息。",reqP:"您已登记的请求会显示在这里和上方的请求列表中，您可以随时跟踪其状态。",how1:"1️⃣ 客户发送请求",how2:"2️⃣ 我们自动分类",how3:"3️⃣ 以就绪状态送达公司",how4:"4️⃣ 管理员审核并跟进",faq1:"试用免费吗？是的，一周且无任何承诺。",faq2:"平台面向谁？访客和客户免费使用，服务提供企业通过订阅使用。",faq3:"如何开始？在站内开始智能咨询或提交服务请求。",planFreeT:"免费试用",planFree1:"整整一周",planFree2:"无承诺",planBasicT:"基础版",planBasic1:"接收并分类请求",planBasic2:"跟进仪表板",planProT:"专业版",planPro1:"实时指标与图表",planPro2:"高级自动化",plansNote:"企业订阅在套餐和价格批准后于平台内管理。",satH:"客户满意最重要 💚",satP:"亲爱的客户，您的满意是我们的首要目标，您的反馈有助于我们改进服务。如有投诉，请直接联系：",contactP:"咨询和服务请求仅在站内进行；WhatsApp 和电子邮件仅用于投诉和建议。",btnWhats:"WhatsApp",btnEmail:"电子邮件",btnCall:"致电",btnLinked:"领英",founder:"工程师 Nawaf Mohammed Saad — Saudi Business AI 创始人",privacyP:"您的数据仅用于跟进您的请求并与您联系；数据存储于我们的托管和数据库服务商处以运行服务，启用时您的请求可能通过外部 AI 服务商（Groq）进行分析，我们不会出售或将其用于营销。",rateH:"评价我们的服务 ⭐",rateP:"您的意见很重要：投诉和建议请拨打我的号码 ",rateP2:" 或通过 WhatsApp。",btnSuggest:"发送建议",btnComplaint:"发送投诉",tryH:"亲自试用系统",tryP:"通过表单添加请求，其分类和跟进情况将显示在管理仪表板中。",calcNLabel:"每日请求数",calcMLabel:"每个手动请求的分钟数",calcBtn:"计算节省的时间",calcSave:"您大约可节省",calcHours:"小时/月",assistantP:"站内私人咨询聊天；无法可靠回答时创建内部跟进。",caseP:"问题：维护请求在通话之间丢失。解决方案：自动接收与分类、跟进仪表板和实时指标与图表。",apiP:"开发者门户现已可用，提供哈希存储的 API 密钥、文档和带身份验证的测试端点。",labH:"AI Lab 🧪 技术实验室",labNote:"我们持续构建和开发的技术实验。",valueH:"现已可用的平台工具",valAssistantD:"现已可用：站内私人咨询",valStudioD:"现已可用：可保存并对请求运行的自动化规则",valBiD:"现已可用：基于实际请求数据的指标与图表",valDocD:"现已可用：分析文本、TXT 或 PDF 并私密保存",valDevD:"现已可用：API 密钥、文档和测试端点",valClientD:"现已可用：客户账户和请求跟踪",commercialH:"商业附加功能",blogTag:"技术博客",skillsH:"我们的实践技能",labsP:"一个开放实验室，展示我们在 AI 智能体、FDE 和自动化方面的实验——我们面向客户和招聘人员的科技窗口。",tagReadyLead:"已就绪：Smart Lead Management Agent",tagReadySite:"已就绪：网站、品牌形象和三种语言",tagDevAssistant:"现已可用：AI Assistant",tagDevPortal:"现已可用：Developer Portal",tagDevClient:"现已可用：Client Portal",tagLaterPay:"订阅/支付：等待套餐批准和 Sandbox 测试",roadmapNote:"一家科技机构和 SaaS 平台——先服务中小企业，然后扩展到电信、承包和工程领域。",revH:"收入模式",revAgency:" 为公司解决方案收取实施和定制费用。",revSaas:" 产品的月度或年度订阅。",revNote:"最终定价将在产品测试并了解其运营成本和客户价值后确定。",phName:"例如：Ahmed Mohammed",phPhone:"05xxxxxxxx",phCompany:"公司名称（可选）",phService:"例如：光纤安装 / 网络维护",phDetails:"请简要描述请求；是否有中断或紧急情况？",phSearch:"按姓名、服务或公司搜索…",empty:"暂无请求。添加第一个请求来试用系统。",normal:"普通",noCompany:"无公司",category:"分类",statusLabel:"状态",changeStatus:"更改状态",stNew:"新建",stProgress:"处理中",stWaiting:"等待客户",stClosed:"已关闭",copyDraft:"复制跟进草稿",copied:"跟进草稿已复制",toastErr:"无法保存请求。请检查数据。",toastOk:"请求已成功分析并保存。"}};
 Object.assign(I18N.ar,{aiAnalysis:'تحليل الذكاء الاصطناعي',suggestedResponse:'الرد المقترح',urgencyExplanation:'تفسير الأولوية',extractedInfo:'المعلومات المستخرجة',analyzeAgain:'إعادة التحليل',humanApproval:'مسودة فقط — يلزم اعتماد بشري قبل الإرسال، لا يُرسل شيء تلقائياً.',fallbackLabel:'تصنيف احتياطي بالكلمات المفتاحية (ليس ذكاءً اصطناعياً)',visits:'زوار الموقع'});
 Object.assign(I18N.en,{aiAnalysis:'AI Analysis',suggestedResponse:'Suggested Response',urgencyExplanation:'Urgency Explanation',extractedInfo:'Extracted Information',analyzeAgain:'Analyze Again',humanApproval:'Draft only — human approval is required before sending; nothing is auto-sent.',fallbackLabel:'Keyword fallback (not AI)',visits:'Site Visits'});
 Object.assign(I18N.zh,{aiAnalysis:'AI 分析',suggestedResponse:'建议回复',urgencyExplanation:'紧急程度说明',extractedInfo:'提取的信息',analyzeAgain:'重新分析',humanApproval:'仅为草稿——发送前需要人工批准，不会自动发送。',fallbackLabel:'关键词备用分类（非人工智能）',visits:'网站访问量'});
@@ -2061,6 +2063,7 @@ DASHBOARD_HTML = HTML
 import re as _re
 PUBLIC_HTML = _re.sub(r'<div class="card"><div class="leadhead"><h2[^>]*>طلبات العملاء</h2>.*?</div></section>', '</section>', HTML, flags=_re.S)
 PUBLIC_HTML = _re.sub(r'<section class="card" style="margin-top:18px"><h2[^>]*>طلباتي</h2>.*?</section>', '', PUBLIC_HTML, flags=_re.S)
+
 PUBLIC_HTML = PUBLIC_HTML.replace('<title>Saudi Business AI | لوحة التحكم</title>', '<title>Saudi Business AI</title>')
 PUBLIC_HTML = PUBLIC_HTML.replace('<span class="pill">', '<a class="btn" href="/login" data-i18n="login">تسجيل دخول الشركات</a><span class="pill">', 1)
 
@@ -2213,8 +2216,13 @@ def api_admin_consultation_followup_update(followup_id: int, payload: Consultati
         row=conn.execute("SELECT * FROM consultation_followups WHERE id=?",(followup_id,)).fetchone()
     return dict(row)
 
+class ConsultationTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=1000)
+
 class ConsultationCreate(BaseModel):
-    message: str = Field(min_length=3, max_length=1500)
+    message: str = Field(min_length=1, max_length=1500)
+    history: list[ConsultationTurn] = Field(default_factory=list, max_length=12)
     language: Literal["ar", "en", "zh"] = "ar"
     contact_name: str = Field(default="", max_length=120)
     contact_email: str = Field(default="", max_length=200)
@@ -2232,7 +2240,7 @@ def private_consultation(payload: ConsultationCreate, request: Request):
     unreliable/unavailable answer creates a private admin follow-up."""
     if rate_limited(f"consult:{client_ip(request)}", 20, 3600):
         raise HTTPException(429, "Too many requests; please try again later")
-    result=answer_consultation(payload.message.strip(), language=payload.language)
+    result=answer_consultation(payload.message.strip(), language=payload.language, history=[h.model_dump() for h in payload.history])
     followup_id=None; email_status=None
     if result.get("needs_followup") or not result.get("reliable"):
         followup_id,email_status=_create_consultation_followup(result,payload,request)
@@ -2244,6 +2252,44 @@ def private_consultation(payload: ConsultationCreate, request: Request):
             "admin_email_status": email_status,
             "source": result.get("source"), "model": result.get("model"),
             "is_ai": result.get("is_ai"), "fallback_reason": result.get("fallback_reason")}
+
+@app.post("/api/consultation/stream")
+def private_consultation_stream(payload: ConsultationCreate, request: Request):
+    """Progressive chat stream (SSE): thinking event first, then the answer
+    in chunks, then final metadata. The model reply itself is a reliability-
+    checked JSON object, so chunks are progressive display of the completed
+    answer, not raw model tokens. Follow-up/escalation rules are identical
+    to /api/consultation."""
+    if rate_limited(f"consult:{client_ip(request)}", 20, 3600):
+        raise HTTPException(429, "Too many requests; please try again later")
+    def events():
+        yield "event: thinking\ndata: {}\n\n"
+        try:
+            result=answer_consultation(payload.message.strip(), language=payload.language,
+                                       history=[h.model_dump() for h in payload.history])
+        except Exception:
+            yield "event: error\ndata: "+json.dumps({"error":"consultation_failed"})+"\n\n"
+            return
+        followup_id=None; email_status=None
+        if result.get("needs_followup") or not result.get("reliable"):
+            followup_id,email_status=_create_consultation_followup(result,payload,request)
+        answer=result.get("answer","")
+        words=answer.split(" ")
+        for i in range(0, len(words), 6):
+            chunk=" ".join(words[i:i+6]) + (" " if i+6 < len(words) else "")
+            yield "event: chunk\ndata: "+json.dumps({"text":chunk}, ensure_ascii=False)+"\n\n"
+        meta={"private": True, "stored": followup_id is not None,
+              "shared_with_companies": False, "answer": answer,
+              "reliable": bool(result.get("reliable")),
+              "needs_followup": bool(result.get("needs_followup")),
+              "followup_id": followup_id, "followup_status": "new" if followup_id else None,
+              "admin_email_status": email_status,
+              "source": result.get("source"), "model": result.get("model"),
+              "is_ai": result.get("is_ai"), "fallback_reason": result.get("fallback_reason")}
+        yield "event: done\ndata: "+json.dumps(meta, ensure_ascii=False)+"\n\n"
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control":"no-store", "X-Accel-Buffering":"no"})
+
 
 PUBLIC_HTML = PUBLIC_HTML.replace(
     "</body>",
@@ -2372,9 +2418,9 @@ def customer_requests_page(request: Request, lang: str = "ar"):
 </main></body></html>"""
 
 _CONSULT_I18N = {
- "ar": {"dir":"rtl","title":"استشارة خاصة بالذكاء الاصطناعي","note":"استشارة عامة مجانية وخاصة داخل الموقع: لا تُشارك مع أي شركة ولا تتحول إلى طلب خدمة. لا تُحفظ إلا إذا تعذرت إجابة موثوقة، عندها يُنشأ طلب متابعة داخلي خاص لدى إدارة المنصة. لتحويلها لطلب، قدم طلب خدمة منفصلاً ووافق صراحة على مشاركة بياناتك.","placeholder":"اكتب سؤالك العام هنا","send":"إرسال الاستشارة","loading":"جارٍ التحليل…","error":"تعذر إتمام الاستشارة، حاول مرة أخرى","source":"مصدر التحليل","fallback":"استخدم البديل الاحتياطي الموسوم لتعذر النموذج"},
- "en": {"dir":"ltr","title":"Private AI Consultation","note":"A free, private in-site general consultation: never shared with any company and never becomes a service request. It is stored only if a reliable answer is unavailable, as a private internal platform follow-up. To make it a request, submit a separate service request and explicitly consent to sharing.","placeholder":"Write your general question here","send":"Send Consultation","loading":"Analyzing…","error":"Could not complete the consultation, please retry","source":"Analysis source","fallback":"Labelled fallback used because the model was unavailable"},
- "zh": {"dir":"ltr","title":"私人 AI 咨询","note":"站内免费私人通用咨询：绝不与任何企业共享，也不会变成服务请求。仅当无法可靠回答时，才会作为平台内部私人跟进保存。如需转为请求，请另行提交服务请求并明确同意共享。","placeholder":"在此写下您的通用问题","send":"发送咨询","loading":"分析中…","error":"无法完成咨询，请重试","source":"分析来源","fallback":"模型不可用，已使用明确标注的备用方案"},
+ "ar": {"dir":"rtl","title":"مساعد عربي وإنجليزي داخل الموقع","note":"استشارة عامة مجانية وخاصة داخل الموقع: لا تُشارك مع أي شركة ولا تتحول إلى طلب خدمة. لا تُحفظ إلا إذا تعذرت إجابة موثوقة، عندها يُنشأ طلب متابعة داخلي خاص لدى إدارة المنصة. لتحويلها لطلب، قدم طلب خدمة منفصلاً ووافق صراحة على مشاركة بياناتك.","placeholder":"اكتب سؤالك العام هنا","send":"إرسال الاستشارة","loading":"جارٍ التحليل…","error":"تعذر إتمام الاستشارة، حاول مرة أخرى","source":"مصدر التحليل","fallback":"استخدم البديل الاحتياطي الموسوم لتعذر النموذج","answerTitle":"إجابة المساعد","qServices":"ما الخدمات المتاحة؟","qPrices":"ما الأسعار المقترحة؟","qStart":"كيف أبدأ؟","namePh":"الاسم (اختياري للمتابعة)","emailPh":"البريد الإلكتروني (اختياري للمتابعة)"},
+ "en": {"dir":"ltr","title":"Arabic & English In-Site AI Assistant","note":"A free, private in-site general consultation: never shared with any company and never becomes a service request. It is stored only if a reliable answer is unavailable, as a private internal platform follow-up. To make it a request, submit a separate service request and explicitly consent to sharing.","placeholder":"Write your general question here","send":"Send Consultation","loading":"Analyzing…","error":"Could not complete the consultation, please retry","source":"Analysis source","fallback":"Labelled fallback used because the model was unavailable","answerTitle":"Assistant answer","qServices":"What services are available?","qPrices":"What are the proposed prices?","qStart":"How do I start?","namePh":"Name (optional for follow-up)","emailPh":"Email (optional for follow-up)"},
+ "zh": {"dir":"ltr","title":"私人 AI 咨询","note":"站内免费私人通用咨询：绝不与任何企业共享，也不会变成服务请求。仅当无法可靠回答时，才会作为平台内部私人跟进保存。如需转为请求，请另行提交服务请求并明确同意共享。","placeholder":"在此写下您的通用问题","send":"发送咨询","loading":"分析中…","error":"无法完成咨询，请重试","source":"分析来源","fallback":"模型不可用，已使用明确标注的备用方案","answerTitle":"助手答复","qServices":"提供哪些服务？","qPrices":"提议价格是多少？","qStart":"如何开始？","namePh":"姓名（可选，用于跟进）","emailPh":"电子邮件（可选，用于跟进）"},
 }
 
 @app.get("/consultation", response_class=HTMLResponse)
@@ -2382,26 +2428,442 @@ def consultation_page(lang: str = "ar"):
     lang = lang if lang in _CONSULT_I18N else "ar"
     t = _CONSULT_I18N[lang]
     links = " · ".join(f'<a href="/consultation?lang={c}">{c.upper()}</a>' for c in ("ar","en","zh"))
+    extra = {
+     "ar": {"welcome":"مرحباً، أنا مساعد Saudi Business AI. اسألني عن الخدمات أو الأسعار المقترحة أو طريقة البدء أو أي سؤال تقني عام.","thinking":"المساعد يفكر…","you":"أنت","assistant":"المساعد","sendBtn":"إرسال","retry":"إعادة المحاولة","followup":"تعذرت إجابة موثوقة، فأنشأت طلب متابعة داخلياً خاصاً لدى إدارة المنصة","status":"الحالة","email":"إشعار بريد الإدارة","private":"محادثة خاصة: لا تُشارك مع الشركات ولا تتحول تلقائياً إلى طلب خدمة.","contact":"بيانات تواصل اختيارية للمتابعة عند تعذر الإجابة"},
+     "en": {"welcome":"Hello, I am the Saudi Business AI assistant. Ask me about services, proposed prices, how to start, or a general technical question.","thinking":"Assistant is thinking…","you":"You","assistant":"Assistant","sendBtn":"Send","retry":"Retry","followup":"A reliable answer was unavailable, so a private internal follow-up was created for platform management","status":"Status","email":"Admin email notification","private":"Private chat: never shared with companies and never automatically converted into a service request.","contact":"Optional contact details for follow-up if an answer is unavailable"},
+     "zh": {"welcome":"您好，我是 Saudi Business AI 助手。您可以询问服务、提议价格、如何开始，或一般技术问题。","thinking":"助手思考中…","you":"您","assistant":"助手","sendBtn":"发送","retry":"重试","followup":"无法提供可靠答复，已为平台管理方创建私人内部跟进请求","status":"状态","email":"管理方邮件通知","private":"私人对话：绝不与企业共享，也不会自动转为服务请求。","contact":"可选联系方式（无法回答时用于跟进）"},
+    }[lang]
     return f"""<!doctype html><html lang="{'zh-CN' if lang=='zh' else lang}" dir="{t['dir']}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{t['title']} | Saudi Business AI</title>
-<style>body{{font-family:Tahoma,Arial,'Noto Sans SC',sans-serif;background:#f4f6fa;margin:0;padding:20px}}
-main{{max-width:760px;margin:auto;background:#fff;padding:24px;border-radius:16px}}
-textarea{{width:100%;min-height:140px;padding:12px;box-sizing:border-box}}
-button{{padding:12px 20px;background:#0B1F3A;color:#fff;border:0;border-radius:8px;cursor:pointer}}</style></head>
-<body><main><p>{links}</p><h2>{t['title']}</h2><p>{t['note']}</p>
-<textarea id="msg" maxlength="1500" placeholder="{t['placeholder']}"></textarea><input id="contactName" maxlength="120" placeholder="الاسم (اختياري للمتابعة)" style="width:100%;padding:12px;margin-top:10px;box-sizing:border-box"><input id="contactEmail" type="email" maxlength="200" placeholder="البريد الإلكتروني (اختياري للمتابعة)" style="width:100%;padding:12px;margin-top:10px;box-sizing:border-box">
-<p><button id="send" onclick="sendConsult()">{t['send']}</button></p>
-<div id="out" role="status" aria-live="polite"></div>
-<p><a href="/">Saudi Business AI</a> · <a href="/privacy?lang={lang}">Privacy</a></p></main>
+<style>
+*{{box-sizing:border-box}}body{{font-family:'IBM Plex Sans Arabic',Tahoma,Arial,'Noto Sans SC',sans-serif;background:#090F1E;color:#F3F6FC;margin:0}}
+.chat-shell{{max-width:860px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;background:#0B1428}}
+.chat-head{{padding:16px 20px;border-bottom:1px solid #22314D;background:#111827}}
+.chat-head h2{{margin:4px 0;color:#F3F6FC}}.chat-head p{{color:#A9BAD2;margin:4px 0;font-size:14px;line-height:1.7}}
+.chat-head a{{color:#60A5FA}}
+#messages{{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:14px}}
+.msg{{max-width:82%;padding:12px 16px;border-radius:18px;line-height:1.8;white-space:pre-wrap;word-break:break-word}}
+.msg .who{{display:block;font-size:12px;opacity:.75;margin-bottom:4px}}
+.msg.user{{align-self:flex-end;background:#2563EB;color:#fff;border-end-end-radius:6px}}
+[dir=rtl] .msg.user{{align-self:flex-start}}
+.msg.assistant{{align-self:flex-start;background:#151F32;color:#F3F6FC;border:1px solid #22314D;border-end-start-radius:6px}}
+[dir=rtl] .msg.assistant{{align-self:flex-end}}
+.msg.error{{background:#3B1420;border:1px solid #7F1D2D;color:#FECDD3;align-self:center;max-width:92%}}
+.msg .meta{{display:block;margin-top:8px;font-size:12px;color:#93A7C4}}
+.typing span{{display:inline-block;width:7px;height:7px;border-radius:50%;background:#60A5FA;margin-inline-end:4px;animation:blink 1.2s infinite}}
+.typing span:nth-child(2){{animation-delay:.2s}}.typing span:nth-child(3){{animation-delay:.4s}}
+@keyframes blink{{0%,80%,100%{{opacity:.25}}40%{{opacity:1}}}}
+@media (prefers-reduced-motion:reduce){{.typing span{{animation:none}}}}
+.quick{{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px 0}}
+.quick button{{background:#151F32;color:#DCE7F7;border:1px solid #2B4B7A;border-radius:999px;padding:9px 14px;cursor:pointer;font:inherit}}
+details.contact{{padding:8px 20px;color:#A9BAD2;font-size:14px}}
+details.contact input{{width:100%;padding:11px;margin-top:8px;background:#0B1428;color:#F3F6FC;border:1px solid #22314D;border-radius:10px}}
+.composer{{position:sticky;bottom:0;display:flex;gap:10px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));background:#111827;border-top:1px solid #22314D}}
+.composer textarea{{flex:1;resize:none;min-height:52px;max-height:140px;padding:13px;background:#0B1428;color:#F3F6FC;border:1px solid #2B4B7A;border-radius:14px;font:inherit}}
+.composer button{{background:#2563EB;color:#fff;border:0;border-radius:14px;padding:0 24px;cursor:pointer;font:inherit;min-height:52px}}
+.composer button:disabled{{opacity:.55;cursor:wait}}
+@media (max-width:640px){{.msg{{max-width:92%}}.chat-head{{padding:12px 14px}}#messages{{padding:14px}}}}
+</style></head>
+<body><main class="chat-shell">
+<header class="chat-head"><p>{links} · <a href="/">Saudi Business AI</a></p>
+<h2>{t['title']}</h2><p>{extra['private']}</p></header>
+<div id="messages" role="log" aria-live="polite"></div>
+<div class="quick" id="quick">
+<button type="button">{t['qServices']}</button><button type="button">{t['qPrices']}</button><button type="button">{t['qStart']}</button>
+</div>
+<details class="contact"><summary>{extra['contact']}</summary>
+<input id="contactName" maxlength="120" placeholder="{t['namePh']}">
+<input id="contactEmail" type="email" maxlength="200" placeholder="{t['emailPh']}"></details>
+<form class="composer" id="composer">
+<textarea id="msg" maxlength="1500" placeholder="{t['placeholder']}" aria-label="{t['placeholder']}"></textarea>
+<button id="send" type="submit">{extra['sendBtn']}</button></form>
+</main>
 <script>
-async function sendConsult(){{const out=document.getElementById('out'),btn=document.getElementById('send');
-btn.disabled=true;out.textContent={json.dumps(t['loading'])};
-try{{const r=await fetch('/api/consultation',{{method:'POST',headers:{{'Content-Type':'application/json'}},
-body:JSON.stringify({{message:document.getElementById('msg').value,language:{json.dumps(lang)},contact_name:document.getElementById('contactName').value,contact_email:document.getElementById('contactEmail').value}})}});
-if(!r.ok)throw new Error('bad');const d=await r.json();
-out.textContent='';const p=document.createElement('p');p.textContent=d.answer||'';out.appendChild(p);
-const s=document.createElement('p');s.textContent={json.dumps(t['source'])}+': '+(d.source||'')+
-(d.is_ai?'':' — '+{json.dumps(t['fallback'])});out.appendChild(s);if(d.followup_id){{const f=document.createElement('p');f.textContent='طلب متابعة داخلي خاص رقم '+d.followup_id+' — الحالة: '+d.followup_status+' — إشعار بريد الإدارة: '+d.admin_email_status;out.appendChild(f);}}}}
-catch(e){{out.textContent={json.dumps(t['error'])};}}finally{{btn.disabled=false;}}}}
+const LANG={json.dumps(lang)}, T={json.dumps(extra, ensure_ascii=False)},
+ SRC={json.dumps(t['source'])}, FB={json.dumps(t['fallback'])}, ERR={json.dumps(t['error'])};
+const box=document.getElementById('messages'), input=document.getElementById('msg'),
+ sendBtn=document.getElementById('send');
+let history=[];
+try{{history=JSON.parse(sessionStorage.getItem('sbai-chat-'+LANG)||'[]');}}catch(e){{history=[];}}
+function save(){{try{{sessionStorage.setItem('sbai-chat-'+LANG,JSON.stringify(history.slice(-24)));}}catch(e){{}}}}
+function bubble(role,text){{
+ const d=document.createElement('div');d.className='msg '+role;d.dir='auto';
+ const w=document.createElement('span');w.className='who';w.textContent=role==='user'?T.you:T.assistant;
+ const b=document.createElement('span');b.className='body';b.textContent=text;
+ d.appendChild(w);d.appendChild(b);box.appendChild(d);box.scrollTop=box.scrollHeight;return d;
+}}
+function metaLine(d,meta){{
+ const m=document.createElement('span');m.className='meta';
+ m.textContent=SRC+': '+(meta.source||'')+(meta.is_ai?'':' — '+FB);
+ d.appendChild(m);
+ if(meta.followup_id){{const f=document.createElement('span');f.className='meta';
+  f.textContent=T.followup+' #'+meta.followup_id+' · '+T.status+': '+meta.followup_status+
+   ' · '+T.email+': '+meta.admin_email_status;d.appendChild(f);}}
+}}
+if(history.length){{history.forEach(h=>bubble(h.role,h.content));}}
+else{{bubble('assistant',T.welcome);}}
+async function ask(text){{
+ bubble('user',text);
+ const pending=bubble('assistant','');
+ const body=pending.querySelector('.body');
+ body.innerHTML='<span class="typing" aria-label="'+T.thinking+'"><span></span><span></span><span></span></span> '+T.thinking;
+ sendBtn.disabled=true;let answer='',meta=null,failed=false;
+ try{{
+  const r=await fetch('/api/consultation/stream',{{method:'POST',
+   headers:{{'Content-Type':'application/json'}},
+   body:JSON.stringify({{message:text,language:LANG,history:history.slice(-12),
+    contact_name:document.getElementById('contactName').value,
+    contact_email:document.getElementById('contactEmail').value}})}});
+  if(!r.ok||!r.body)throw new Error('bad');
+  const reader=r.body.getReader(),dec=new TextDecoder();let buf='';
+  while(true){{const {{done,value}}=await reader.read();if(done)break;
+   buf+=dec.decode(value,{{stream:true}});
+   let idx;while((idx=buf.indexOf('\\n\\n'))>=0){{const raw=buf.slice(0,idx);buf=buf.slice(idx+2);
+    const ev=(raw.match(/^event: (.+)$/m)||[])[1];
+    const data=(raw.match(/^data: (.+)$/m)||[])[1];
+    if(!data)continue;const parsed=JSON.parse(data);
+    if(ev==='chunk'){{answer+=parsed.text;body.textContent=answer;box.scrollTop=box.scrollHeight;}}
+    else if(ev==='done'){{meta=parsed;}}
+    else if(ev==='error'){{failed=true;}}
+   }}}}
+  if(failed||!meta)throw new Error('stream');
+  body.textContent=meta.answer||answer;metaLine(pending,meta);
+  history.push({{role:'user',content:text}},{{role:'assistant',content:meta.answer||answer}});
+  history=history.slice(-24);save();
+ }}catch(e){{
+  pending.className='msg error';body.textContent=ERR+' ';
+  const rb=document.createElement('button');rb.type='button';rb.textContent=T.retry;
+  rb.onclick=()=>{{pending.remove();ask(text);}};pending.appendChild(rb);
+ }}finally{{sendBtn.disabled=false;input.focus();box.scrollTop=box.scrollHeight;}}
+}}
+document.getElementById('composer').addEventListener('submit',e=>{{
+ e.preventDefault();const text=input.value.trim();if(!text||sendBtn.disabled)return;
+ input.value='';ask(text);
+}});
+input.addEventListener('keydown',e=>{{
+ if(e.key==='Enter'&&!e.shiftKey){{e.preventDefault();document.getElementById('composer').requestSubmit();}}
+}});
+document.querySelectorAll('#quick button').forEach(b=>b.addEventListener('click',()=>{{
+ if(!sendBtn.disabled)ask(b.textContent.trim());
+}}));
 </script></body></html>"""
+
+
+# --- Available-now platform tools -----------------------------------
+# Automation Studio, Business Intelligence, Document Intelligence, and
+# Developer Portal. Company/admin sessions only; every record is scoped
+# to the session owner and companies only see their assigned requests.
+def _require_tool_owner(request):
+    identity = require_identity(request)
+    owner = platform_features.owner_for_identity(identity)
+    if owner is None:
+        raise HTTPException(403, "Forbidden")
+    return identity, owner
+
+
+_TOOL_TEXT = {
+    "automation": {
+        "ar": ("استوديو الأتمتة", "أنشئ قاعدة محفوظة وشغّلها على طلبات شركتك المسندة إليها فقط."),
+        "en": ("Automation Studio", "Create a saved rule and run it only on requests assigned to your company."),
+        "zh": ("自动化工作室", "创建已保存的规则，并仅对分配给贵公司的请求运行。")},
+    "bi": {
+        "ar": ("ذكاء الأعمال", "مؤشرات ورسوم محسوبة مباشرة من بيانات الطلبات الفعلية."),
+        "en": ("Business Intelligence", "Metrics and charts calculated directly from actual request data."),
+        "zh": ("商业智能", "直接根据实际请求数据计算的指标与图表。")},
+    "document": {
+        "ar": ("ذكاء المستندات", "الصق نصاً أو ارفع ملفاً نصياً أو PDF نصياً حتى 2 ميغابايت. يحفظ التحليل خاصاً بحسابك."),
+        "en": ("Document Intelligence", "Paste text or upload TXT/Markdown/text-based PDF up to 2 MB. Analysis stays private to your account."),
+        "zh": ("文档智能", "粘贴文本或上传不超过 2 MB 的 TXT、Markdown 或文本型 PDF。分析结果仅保存在您的账户中。")},
+    "developer": {
+        "ar": ("بوابة المطورين", "أنشئ مفتاح واجهة برمجية يظهر مرة واحدة ويحفظ ملخصاً فقط، ثم اختبره."),
+        "en": ("Developer Portal", "Create an API key shown once and stored only as a hash, then test it."),
+        "zh": ("开发者门户", "创建仅显示一次且仅以哈希形式存储的 API 密钥，然后进行测试。")},
+}
+
+
+def _tool_page(tool: str, lang: str = "ar") -> str:
+    lang = lang if lang in ("ar", "en", "zh") else "ar"
+    title, note = _TOOL_TEXT[tool][lang]
+    direction = "rtl" if lang == "ar" else "ltr"
+    links = " · ".join(
+        f'<a href="{href}?lang={lang}">{label}</a>' for href, label in (
+            ("/automation-studio", "Automation Studio"),
+            ("/business-intelligence", "Business Intelligence"),
+            ("/document-intelligence", "Document Intelligence"),
+            ("/developer-portal", "Developer Portal"),
+            ("/company/dashboard", "Dashboard"), ("/", "Saudi Business AI")))
+    controls = {
+        "automation": """<form id="f"><input name="name" required maxlength="120" placeholder="Rule name">
+<select name="condition_field"><option>category</option><option>priority</option><option>status</option><option>city</option><option>request_type</option><option>keyword</option></select>
+<select name="condition_operator"><option>equals</option><option>contains</option></select>
+<input name="condition_value" required maxlength="200" placeholder="Value, e.g. High">
+<select name="action"><option>notify</option><option>mark_contacted</option><option>add_note</option></select>
+<input name="action_value" maxlength="500" placeholder="Note (for add_note)">
+<button>Create rule</button></form><div id="list"></div>""",
+        "bi": """<div id="cards"></div><div id="charts"></div>""",
+        "document": """<form id="f"><textarea name="text" maxlength="120000" placeholder="Paste document text"></textarea>
+<input type="file" name="file" accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf">
+<button>Analyze document</button></form><div id="list"></div>""",
+        "developer": """<form id="f"><input name="name" required maxlength="120" placeholder="Key name">
+<input name="expires_days" type="number" min="1" max="365" value="90"><button>Create API key</button></form>
+<p><code>GET /api/developer/v1/ping</code> · <code>GET /api/developer/v1/summary</code><br>
+Header: <code>Authorization: Bearer sbai_…</code> or <code>X-API-Key: sbai_…</code><br>
+Scope: <code>read:summary</code>. Keys expire, can be revoked, and are stored only as SHA-256 hashes.</p>
+<div id="list"></div>""",
+    }[tool]
+    script = {
+        "automation": """async function load(){const d=await (await fetch('/api/tools/automation/rules')).json();
+list.innerHTML=d.rules.map(r=>`<p><b>${esc(r.name)}</b> — ${esc(r.condition_field)} ${esc(r.condition_operator)} ${esc(r.condition_value)} → ${esc(r.action)} (${r.enabled?'enabled':'disabled'})
+<button onclick="runRule(${r.id})">Run</button> <button onclick="toggleRule(${r.id},${!r.enabled})">${r.enabled?'Disable':'Enable'}</button>
+<button onclick="deleteRule(${r.id})">Delete</button></p>`).join('')||'<p>No rules yet.</p>'}
+async function runRule(id){show(await (await fetch(`/api/tools/automation/rules/${id}/run`,{method:'POST'})).json());load()}
+async function toggleRule(id,enabled){await fetch(`/api/tools/automation/rules/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});load()}
+async function deleteRule(id){await fetch(`/api/tools/automation/rules/${id}`,{method:'DELETE'});load()}
+f.onsubmit=async e=>{e.preventDefault();const body=Object.fromEntries(new FormData(f));
+const r=await fetch('/api/tools/automation/rules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+show(await r.json());load()};load();""",
+        "bi": """(async()=>{const d=await (await fetch('/api/tools/business-intelligence')).json();show(d);
+cards.innerHTML=['total_requests','high_priority','accepted','completed','acceptance_rate','completion_rate'].map(k=>`<div class="card"><b>${d[k]??'—'}</b><br>${k}</div>`).join('');
+charts.innerHTML=['by_status','by_category','by_city','by_priority','by_day'].map(k=>{const entries=Object.entries(d[k]||{});const max=Math.max(1,...entries.map(x=>x[1]));
+return `<section class="card"><h3>${k}</h3>${entries.map(([label,v])=>`<p>${esc(label)} <span class="bar" style="width:${Math.round(v*100/max)}%"></span> ${v}</p>`).join('')||'<p>No data yet.</p>'}</section>`}).join('')})();""",
+        "document": """async function load(){const d=await (await fetch('/api/tools/documents')).json();
+list.innerHTML=d.documents.map(x=>`<p><b>${esc(x.filename)}</b> — ${esc(x.source)}${x.is_ai?'':' (fallback)'}<br>${esc(x.analysis.summary||'')}
+<button onclick="deleteDoc(${x.id})">Delete</button></p>`).join('')||'<p>No documents yet.</p>'}
+async function deleteDoc(id){await fetch(`/api/tools/documents/${id}`,{method:'DELETE'});load()}
+f.onsubmit=async e=>{e.preventDefault();const fd=new FormData(f);fd.append('language',document.documentElement.lang.slice(0,2));
+const r=await fetch('/api/tools/documents/analyze',{method:'POST',body:fd});show(await r.json());load()};load();""",
+        "developer": """async function load(){const d=await (await fetch('/api/tools/developer/keys')).json();
+list.innerHTML=d.keys.map(k=>`<p><b>${esc(k.name)}</b> ${esc(k.key_prefix)}… expires ${esc(k.expires_at||'')} ${k.revoked_at?'revoked':`<button onclick="revokeKey(${k.id})">Revoke</button>`}</p>`).join('')||'<p>No keys yet.</p>'}
+async function revokeKey(id){await fetch(`/api/tools/developer/keys/${id}/revoke`,{method:'POST'});load()}
+f.onsubmit=async e=>{e.preventDefault();const body=Object.fromEntries(new FormData(f));body.expires_days=Number(body.expires_days);
+const r=await fetch('/api/tools/developer/keys',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+show(await r.json());load()};load();""",
+    }[tool]
+    return f"""<!doctype html><html lang="{'zh-CN' if lang == 'zh' else lang}" dir="{direction}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} | Saudi Business AI</title><style>
+body{{font-family:Tahoma,Arial,'Noto Sans SC',sans-serif;background:#090F1E;color:#F8FAFC;margin:0}}
+main{{max-width:960px;margin:auto;padding:24px}}a{{color:#60A5FA}}input,select,textarea,button{{padding:11px;margin:5px;border-radius:8px}}
+textarea{{width:100%;min-height:150px;box-sizing:border-box}}.card{{background:#111827;border:1px solid #24324d;border-radius:14px;padding:16px;margin:12px 0}}
+#cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}}.bar{{display:inline-block;height:12px;background:#2563EB;vertical-align:middle;min-width:2px}}
+pre{{white-space:pre-wrap;word-break:break-word;background:#0B1220;padding:14px;border-radius:10px}}</style></head>
+<body><main><nav>{links}</nav><h1>{title}</h1><p>{note}</p>{controls}<pre id="out" aria-live="polite"></pre></main>
+<script>const out=document.getElementById('out'),list=document.getElementById('list'),f=document.getElementById('f');
+const cards=document.getElementById('cards'),charts=document.getElementById('charts');
+function esc(v){{const d=document.createElement('div');d.textContent=String(v??'');return d.innerHTML}}
+function show(v){{out.textContent=JSON.stringify(v,null,2)}}
+{script}</script></body></html>"""
+
+
+def _tool_page_response(request, tool, lang):
+    identity = session_identity(request)
+    if not identity or platform_features.owner_for_identity(identity) is None:
+        return RedirectResponse("/company/login", status_code=303)
+    return HTMLResponse(_tool_page(tool, lang))
+
+
+@app.get("/automation-studio", response_class=HTMLResponse)
+def automation_studio_page(request: Request, lang: str = "ar"):
+    return _tool_page_response(request, "automation", lang)
+
+
+@app.get("/business-intelligence", response_class=HTMLResponse)
+def business_intelligence_page(request: Request, lang: str = "ar"):
+    return _tool_page_response(request, "bi", lang)
+
+
+@app.get("/document-intelligence", response_class=HTMLResponse)
+def document_intelligence_page(request: Request, lang: str = "ar"):
+    return _tool_page_response(request, "document", lang)
+
+
+@app.get("/developer-portal", response_class=HTMLResponse)
+def developer_portal_page(request: Request, lang: str = "ar"):
+    return _tool_page_response(request, "developer", lang)
+
+
+@app.get("/api/tools/automation/rules")
+def api_automation_rules(request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        return {"rules": platform_features.list_rules(conn, owner)}
+
+
+@app.post("/api/tools/automation/rules", status_code=201)
+def api_automation_rule_create(payload: dict, request: Request):
+    _, owner = _require_tool_owner(request)
+    if rate_limited(f"automation:{owner}", 60, 3600):
+        raise HTTPException(429, "Too many requests")
+    try:
+        with db() as conn:
+            tenancy.init_tenancy(conn)
+            return platform_features.create_rule(conn, owner, payload)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.patch("/api/tools/automation/rules/{rule_id}")
+def api_automation_rule_update(rule_id: int, payload: dict, request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        rule = platform_features.set_rule_enabled(
+            conn, owner, rule_id, payload.get("enabled") is True)
+    if rule is None:
+        raise HTTPException(404, "Rule not found")
+    return rule
+
+
+@app.delete("/api/tools/automation/rules/{rule_id}")
+def api_automation_rule_delete(rule_id: int, request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        if not platform_features.delete_rule(conn, owner, rule_id):
+            raise HTTPException(404, "Rule not found")
+    return {"ok": True}
+
+
+@app.post("/api/tools/automation/rules/{rule_id}/run")
+def api_automation_rule_run(rule_id: int, request: Request):
+    _, owner = _require_tool_owner(request)
+    if rate_limited(f"automation-run:{owner}", 120, 3600):
+        raise HTTPException(429, "Too many requests")
+    try:
+        with db() as conn:
+            tenancy.init_tenancy(conn)
+            result = platform_features.run_rule(conn, owner, rule_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+    if result is None:
+        raise HTTPException(404, "Rule not found")
+    return result
+
+
+@app.get("/api/tools/business-intelligence")
+def api_business_intelligence(request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        return platform_features.business_intelligence(conn, owner)
+
+
+@app.get("/api/tools/documents")
+def api_documents(request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        return {"documents": platform_features.list_documents(conn, owner)}
+
+
+@app.post("/api/tools/documents/analyze", status_code=201)
+async def api_document_analyze(request: Request, text: str = Form(""),
+                               language: str = Form("ar"),
+                               file: UploadFile | None = File(None)):
+    _, owner = _require_tool_owner(request)
+    if rate_limited(f"documents:{owner}", 30, 3600):
+        raise HTTPException(429, "Too many requests")
+    filename, content_type = "pasted-text.txt", "text/plain"
+    if file is not None and file.filename:
+        data = await file.read(platform_features.MAX_DOCUMENT_BYTES + 1)
+        filename, content_type = file.filename, file.content_type or ""
+        try:
+            extracted = platform_features.extract_document(filename, content_type, data)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+    else:
+        extracted = (text or "").strip()
+        if not extracted:
+            raise HTTPException(422, "Provide document text or a file")
+        if len(extracted) > platform_features.MAX_DOCUMENT_CHARS:
+            raise HTTPException(422, "Document text is too long")
+    analysis = analyze_document(extracted, language=language)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        return platform_features.save_document(
+            conn, owner, filename, content_type, extracted, analysis)
+
+
+@app.get("/api/tools/documents/{document_id}")
+def api_document_detail(document_id: int, request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        document = platform_features.get_document(conn, owner, document_id)
+    if document is None:
+        raise HTTPException(404, "Document not found")
+    return document
+
+
+@app.delete("/api/tools/documents/{document_id}")
+def api_document_delete(document_id: int, request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        if not platform_features.delete_document(conn, owner, document_id):
+            raise HTTPException(404, "Document not found")
+    return {"ok": True}
+
+
+@app.get("/api/tools/developer/keys")
+def api_developer_keys(request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        return {"keys": platform_features.list_api_keys(conn, owner)}
+
+
+@app.post("/api/tools/developer/keys", status_code=201)
+def api_developer_key_create(payload: dict, request: Request):
+    _, owner = _require_tool_owner(request)
+    if rate_limited(f"api-keys:{owner}", 20, 3600):
+        raise HTTPException(429, "Too many requests")
+    try:
+        with db() as conn:
+            tenancy.init_tenancy(conn)
+            return platform_features.create_api_key(
+                conn, owner, payload.get("name"), payload.get("scopes"),
+                payload.get("expires_days", 90))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.post("/api/tools/developer/keys/{key_id}/revoke")
+def api_developer_key_revoke(key_id: int, request: Request):
+    _, owner = _require_tool_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        if not platform_features.revoke_api_key(conn, owner, key_id):
+            raise HTTPException(404, "API key not found")
+    return {"ok": True}
+
+
+def _developer_api_owner(request):
+    raw = request.headers.get("x-api-key", "")
+    authorization = request.headers.get("authorization", "")
+    if authorization.lower().startswith("bearer "):
+        raw = authorization[7:].strip()
+    if rate_limited(f"developer-api:{client_ip(request)}", 300, 3600):
+        raise HTTPException(429, "Too many requests")
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        key = platform_features.authenticate_api_key(conn, raw)
+    if key is None or "read:summary" not in key["scopes"]:
+        raise HTTPException(401, "Invalid or revoked API key")
+    return (key["owner_type"], int(key["owner_id"]))
+
+
+@app.get("/api/developer/v1/ping")
+def api_developer_ping(request: Request):
+    owner = _developer_api_owner(request)
+    return {"ok": True, "scope": owner[0], "service": "Saudi Business AI Developer API"}
+
+
+@app.get("/api/developer/v1/summary")
+def api_developer_summary(request: Request):
+    owner = _developer_api_owner(request)
+    with db() as conn:
+        tenancy.init_tenancy(conn)
+        return platform_features.business_intelligence(conn, owner)

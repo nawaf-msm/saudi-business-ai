@@ -9,6 +9,7 @@ Upload exactly these files to https://github.com/nawaf-msm/saudi-business-ai
 - `tenancy.py`
 - `payments.py`
 - `ui_design.py` (Premium Dark design system)
+- `platform_features.py` (Automation Studio, BI, Document Intelligence, Developer Portal)
 - `api/index.py`
 - `requirements.txt`
 - `vercel.json`
@@ -24,6 +25,7 @@ Upload exactly these files to https://github.com/nawaf-msm/saudi-business-ai
 
 ## Tests
 - `tests/test_403_fix.py`
+- `tests/test_available_now_tools.py`
 - `tests/test_ai_service.py`
 - `tests/test_app.py`
 - `tests/test_cloud_launch.py`
@@ -44,6 +46,8 @@ Upload exactly these files to https://github.com/nawaf-msm/saudi-business-ai
 - `tests/test_platform_admin.py`
 - `tests/test_prelaunch.py`
 - `tests/test_providers.py`
+- `tests/test_site_assistant.py`
+- `tests/test_chat_assistant_e2e.py`
 - `tests/test_smart_distribution.py`
 - `tests/test_subscriptions_billing.py`
 - `tests/test_tenancy.py`
