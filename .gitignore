@@ -24,3 +24,10 @@ leads.db
 
 # OS noise
 .DS_Store
+
+# Phase 10: local backups, exports, uploads must never be committed
+*-backup-*/
+*.dump
+*.sql.gz
+uploads/
+.env.local

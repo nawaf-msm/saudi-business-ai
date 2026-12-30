@@ -101,10 +101,13 @@ confirm in the dashboard that its analysis shows the expected source
 - Groq free tier is roughly 100 requests/day — fine for launch/trial
   volume, not a production SLA. The daily cap + labelled fallback keep
   intake working past it; paid usage needs the founder's approval first.
-- Single admin account; no per-company accounts or data isolation yet —
-  do not onboard multiple companies' customers as if isolated.
-- No automatic customer messaging, payments, or daily reports yet;
-  in-development items are labelled as such on the site.
+- Multi-company accounts with server-side tenant isolation, customer
+  accounts with own-request tracking, private consultations, manual
+  subscriptions/invoices and a Moyasar payment layer (simulator-tested;
+  real Sandbox proof still pending merchant keys) are implemented
+  locally. Commercial plans stay inactive with blank prices/limits
+  until approved; no real payment is taken before that approval.
+- No automatic customer messaging; replies remain human-approved drafts.
 - Customer request text is sent to Groq for analysis when enabled
   (disclosed in the site privacy note). Groq states it does not retain
   inference inputs/outputs by default.
@@ -127,4 +130,4 @@ fictional test request after deployment.
 
 1. Smart Lead Management (ready for trial) — intake, AI analysis, dashboard.
 2. AI Customer Assistant, Smart Document Intelligence (in development).
-3. Per-company accounts and data isolation, notifications, payments.
+3. Cloud Preview/Neon test, Moyasar Sandbox proof, approved plans, launch.
