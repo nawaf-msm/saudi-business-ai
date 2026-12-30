@@ -33,6 +33,7 @@ Upload exactly these files to https://github.com/nawaf-msm/saudi-business-ai
 - `tests/test_customer_summary.py`
 - `tests/test_diagnostics.py`
 - `tests/test_groq.py`
+- `tests/test_homepage_flows.py`
 - `tests/test_handover_fixes.py`
 - `tests/test_payments.py`
 - `tests/test_phase10_gate1.py`
