@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
-import smtplib
-from email.message import EmailMessage
+import threading
 import json
 import os
 import sqlite3
@@ -29,6 +28,15 @@ import platform_features  # noqa: E402
 from ui_design import inject_design  # noqa: E402
 DB_PATH = Path(os.getenv("DATABASE_PATH", APP_DIR / "leads.db"))
 
+def __getattr__(name):
+    # smtplib pulls in ssl/email machinery (~35 ms locally); only the
+    # rare admin-notification path needs it, so import on first use.
+    if name == "smtplib":
+        import smtplib as _smtplib
+        globals()["smtplib"] = _smtplib
+        return _smtplib
+    raise AttributeError(name)
+
 app = FastAPI(
     title="Saudi Business AI",
     description="A lightweight lead-management and follow-up assistant for Saudi SMEs and engineering service providers.",
@@ -48,12 +56,32 @@ class Cur:
   return getattr(self.c,'lastrowid',None)
  @property
  def rowcount(self): return self.c.rowcount
+def _db_key() -> str:
+    """Identity of the configured database, for once-per-process init.
+
+    The URL itself is never stored, only its hash. For SQLite the
+    inode is included so a replaced file at the same path re-inits.
+    """
+    if DATABASE_URL:
+        return "pg:" + hashlib.sha256(DATABASE_URL.encode()).hexdigest()
+    try:
+        inode = DB_PATH.stat().st_ino
+    except OSError:
+        inode = "new"
+    return f"sqlite:{DB_PATH.resolve()}:{inode}"
+
 class Conn:
  def __init__(self):
+  self._schema_key = _db_key()
   if DATABASE_URL:
    import psycopg
    from psycopg.rows import dict_row
-   self.raw=psycopg.connect(DATABASE_URL,row_factory=dict_row); self.pg=True
+   # Bounded connect so a sleeping Neon branch cannot hang function
+   # init indefinitely; prepare_threshold=None avoids prepared-
+   # statement round-trips through Neon's transaction pooler.
+   self.raw=psycopg.connect(DATABASE_URL,row_factory=dict_row,
+                            connect_timeout=10,prepare_threshold=None)
+   self.pg=True
   else:
    self.raw=sqlite3.connect(DB_PATH); self.raw.row_factory=sqlite3.Row; self.pg=False
    self.raw.execute("PRAGMA foreign_keys=ON")
@@ -71,75 +99,164 @@ class Conn:
      inserted_id=None
    return Cur(cur,inserted_id)
   return Cur(self.raw.execute(q,params))
+ def execute_script(self,statements):
+  """Run parameter-free DDL as one round-trip on PostgreSQL.
+
+  Previously every CREATE/ALTER was its own query; against a remote
+  Neon branch that was hundreds of sequential round-trips during
+  startup / first request, which timed out Preview init.
+  """
+  stmts=[q.strip().rstrip(";") for q in statements if q and q.strip()]
+  if not stmts: return
+  if self.pg:
+   script=";\n".join(stmts).replace(
+       "INTEGER PRIMARY KEY AUTOINCREMENT","SERIAL PRIMARY KEY")
+   self.raw.execute(script)
+  else:
+   for q in stmts: self.raw.execute(q)
  def commit(self): self.raw.commit()
+ def rollback(self): self.raw.rollback()
  def close(self): self.raw.close()
 @contextmanager
-def db():
+def db(_ensure_schema: bool = True):
+    # Lazy schema init: importing the app / function init must not
+    # touch the database (that is what timed out on Preview). The
+    # first DB-backed request initializes once per process; later
+    # requests only check an in-memory set.
+    if _ensure_schema:
+        ensure_db_initialized()
     conn = Conn()
     try:
         yield conn
         conn.commit()
+    except Exception:
+        try: conn.rollback()
+        except Exception: pass
+        raise
     finally:
         conn.close()
 
 
-def init_db():
-    with db() as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS leads (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            phone TEXT NOT NULL,
-            company TEXT DEFAULT '',
-            service TEXT NOT NULL,
-            details TEXT DEFAULT '',
-            category TEXT NOT NULL,
-            priority TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'New',
-            follow_up TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            ai_analysis TEXT DEFAULT ''
-        )""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS visits (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            path TEXT NOT NULL DEFAULT '/',
-            visited_at TEXT NOT NULL
-        )""")
-        # Migration for existing databases (Neon PostgreSQL / SQLite).
-        if getattr(conn, 'pg', False):
-            conn.execute("ALTER TABLE leads ADD COLUMN IF NOT EXISTS ai_analysis TEXT DEFAULT ''")
-        else:
-            cols = [r[1] for r in conn.execute("PRAGMA table_info(leads)").fetchall()]
-            if 'ai_analysis' not in cols:
-                conn.execute("ALTER TABLE leads ADD COLUMN ai_analysis TEXT DEFAULT ''")
-        tenancy.init_tenancy(conn)
-        payments.init_payments(conn)
-        platform_features.init_platform_features(conn)
-        for stmt in (
-            "CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at)",
-            "CREATE INDEX IF NOT EXISTS idx_leads_city_type ON leads(city, request_type)",
-            "CREATE INDEX IF NOT EXISTS idx_leads_customer ON leads(customer_id)",
-            "CREATE INDEX IF NOT EXISTS idx_assignments_company_status ON lead_assignments(company_id, status)",
-            "CREATE INDEX IF NOT EXISTS idx_assignments_lead ON lead_assignments(lead_id)",
-            "CREATE INDEX IF NOT EXISTS idx_users_company ON users(company_id)",
-            "CREATE INDEX IF NOT EXISTS idx_companies_status_sub ON companies(status, subscription_status)",
-            "CREATE INDEX IF NOT EXISTS idx_invoices_company_status ON invoices(company_id, status)",
-            "CREATE INDEX IF NOT EXISTS idx_transactions_company_status ON payment_transactions(company_id, status)",
-            "CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_log(created_at)",
-        ):
-            try: conn.execute(stmt)
-            except Exception: pass
+# Bump whenever the additive migrations below / in tenancy.py /
+# payments.py / platform_features.py change. A database already at
+# this version skips every CREATE/ALTER/seed on cold start: one
+# indexed lookup instead of hundreds of round-trips to Neon.
+SCHEMA_VERSION = "2026-12-31-preview-init-v1"
+_DB_READY_KEYS: set[str] = set()
+_DB_INIT_LOCK = threading.Lock()
+_CONSULTATION_READY_KEYS: set[str] = set()
 
+
+def _mark_db_ready(*keys: str) -> None:
+    for key in keys:
+        if key:
+            _DB_READY_KEYS.add(key)
+            tenancy.mark_initialized(key)
+            payments.mark_initialized(key)
+            platform_features.mark_initialized(key)
+            _CONSULTATION_READY_KEYS.add(key)
+
+
+def _schema_is_current(conn) -> bool:
+    try:
+        row = conn.execute(
+            "SELECT value FROM schema_meta WHERE key = ?",
+            ("schema_version",)).fetchone()
+    except Exception:
+        # Missing table (fresh / pre-versioning database). Roll back
+        # so PostgreSQL leaves the aborted-transaction state.
+        try: conn.rollback()
+        except Exception: pass
+        return False
+    return bool(row) and dict(row).get("value") == SCHEMA_VERSION
+
+
+def ensure_db_initialized() -> None:
+    if _db_key() not in _DB_READY_KEYS:
+        init_db()
+
+
+def init_db(force: bool = False) -> None:
+    """Idempotent additive migrations, once per process/database.
+
+    Safe to call repeatedly: after the first success (or when the
+    stored schema version is current) this is a no-op. ``force``
+    re-runs the full additive migration, e.g. after manual repair.
+    """
+    key = _db_key()
+    if not force and key in _DB_READY_KEYS:
+        return
+    with _DB_INIT_LOCK:
+        key = _db_key()
+        if not force and key in _DB_READY_KEYS:
+            return
+        with db(_ensure_schema=False) as conn:
+            if not force and _schema_is_current(conn):
+                _mark_db_ready(key, _db_key())
+                return
+            conn.execute_script([
+                """CREATE TABLE IF NOT EXISTS leads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    phone TEXT NOT NULL,
+                    company TEXT DEFAULT '',
+                    service TEXT NOT NULL,
+                    details TEXT DEFAULT '',
+                    category TEXT NOT NULL,
+                    priority TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'New',
+                    follow_up TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    ai_analysis TEXT DEFAULT ''
+                )""",
+                """CREATE TABLE IF NOT EXISTS visits (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    path TEXT NOT NULL DEFAULT '/',
+                    visited_at TEXT NOT NULL
+                )""",
+                """CREATE TABLE IF NOT EXISTS schema_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )""",
+            ])
+            # Migration for existing databases (Neon / SQLite).
+            if getattr(conn, 'pg', False):
+                conn.execute("ALTER TABLE leads ADD COLUMN IF NOT EXISTS ai_analysis TEXT DEFAULT ''")
+            else:
+                cols = [r[1] for r in conn.execute("PRAGMA table_info(leads)").fetchall()]
+                if 'ai_analysis' not in cols:
+                    conn.execute("ALTER TABLE leads ADD COLUMN ai_analysis TEXT DEFAULT ''")
+            tenancy.init_tenancy(conn, force=True)
+            payments.init_payments(conn, force=True)
+            platform_features.init_platform_features(conn, force=True)
+            _init_consultation_followups(conn, _cache=False)
+            conn.execute_script([
+                "CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at)",
+                "CREATE INDEX IF NOT EXISTS idx_leads_city_type ON leads(city, request_type)",
+                "CREATE INDEX IF NOT EXISTS idx_leads_customer ON leads(customer_id)",
+                "CREATE INDEX IF NOT EXISTS idx_assignments_company_status ON lead_assignments(company_id, status)",
+                "CREATE INDEX IF NOT EXISTS idx_assignments_lead ON lead_assignments(lead_id)",
+                "CREATE INDEX IF NOT EXISTS idx_users_company ON users(company_id)",
+                "CREATE INDEX IF NOT EXISTS idx_companies_status_sub ON companies(status, subscription_status)",
+                "CREATE INDEX IF NOT EXISTS idx_invoices_company_status ON invoices(company_id, status)",
+                "CREATE INDEX IF NOT EXISTS idx_transactions_company_status ON payment_transactions(company_id, status)",
+                "CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_log(created_at)",
+            ])
+            conn.execute(
+                "INSERT INTO schema_meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                ("schema_version", SCHEMA_VERSION))
+        # Mark only after the init transaction has committed, so a
+        # failed/rolled-back migration is retried on the next request
+        # instead of being cached as ready. Both keys: creating a
+        # fresh SQLite file changes its inode-based key.
+        _mark_db_ready(key, _db_key())
 
 
 def record_visit(path: str = "/") -> None:
     """Count one homepage visit. Never breaks the page if the DB is down."""
     try:
         with db() as conn:
-            conn.execute("""CREATE TABLE IF NOT EXISTS visits (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                path TEXT NOT NULL DEFAULT '/',
-                visited_at TEXT NOT NULL
-            )""")
             conn.execute(
                 "INSERT INTO visits (path, visited_at) VALUES (?, ?)",
                 (path, datetime.now(timezone.utc).isoformat(timespec="seconds")),
@@ -150,11 +267,6 @@ def record_visit(path: str = "/") -> None:
 
 def total_visits() -> int:
     with db() as conn:
-        conn.execute("""CREATE TABLE IF NOT EXISTS visits (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            path TEXT NOT NULL DEFAULT '/',
-            visited_at TEXT NOT NULL
-        )""")
         row = conn.execute("SELECT COUNT(*) AS total FROM visits").fetchone()
     return int(dict(row)["total"])
 
@@ -1605,10 +1717,9 @@ async def security_headers(request, call_next):
         response.headers["Cache-Control"]="no-store"
     return response
 
-@app.on_event("startup")
-def startup():
-    try: init_db()
-    except Exception: pass
+# No startup DB init: on serverless, startup is function init, and
+# running migrations there timed out Preview (500). Schema init is
+# lazy + once-per-process via db()/ensure_db_initialized().
 
 
 class LeadCreate(BaseModel):
@@ -2121,7 +2232,10 @@ def sitemap_xml(request: Request):
 # --- Private consultation follow-ups (homepage correction) -------------
 # Only an unreliable/unavailable AI answer creates this private internal
 # record. It is never a lead, never assigned, and never shown to companies.
-def _init_consultation_followups(conn):
+def _init_consultation_followups(conn, _cache=True):
+    key = getattr(conn, "_schema_key", None)
+    if key and key in _CONSULTATION_READY_KEYS:
+        return
     conn.execute("""CREATE TABLE IF NOT EXISTS consultation_followups (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
@@ -2133,6 +2247,8 @@ def _init_consultation_followups(conn):
         email_status TEXT NOT NULL DEFAULT 'not_configured',
         email_error TEXT NOT NULL DEFAULT '')""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_consult_followups_status ON consultation_followups(status, created_at)")
+    if key and _cache:
+        _CONSULTATION_READY_KEYS.add(key)
 
 def _send_admin_followup_email(followup_id, question, reason, contact_email=""):
     """SMTP notification if configured; returns (status, safe_error).
@@ -2145,6 +2261,8 @@ def _send_admin_followup_email(followup_id, question, reason, contact_email=""):
     recipient=(os.getenv("ADMIN_NOTIFICATION_EMAIL","").strip() or ADMIN_EMAIL).strip()
     if not host or not sender or not recipient:
         return "not_configured", "SMTP_HOST, SMTP_FROM and admin recipient are not configured"
+    import smtplib
+    from email.message import EmailMessage
     msg=EmailMessage()
     msg["Subject"]=f"Saudi Business AI consultation follow-up #{followup_id}"
     msg["From"]=sender; msg["To"]=recipient

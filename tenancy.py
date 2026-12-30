@@ -15,6 +15,7 @@ import statistics
 import hmac
 import re
 import secrets
+import threading
 from datetime import datetime, timedelta, timezone
 
 CONSENT_TEXT_VERSION = "v1"
@@ -419,53 +420,103 @@ SUBSCRIPTION_PLANS = [
 COMPANY_STATUSES = ("pending", "active", "suspended", "rejected")
 
 
-def init_tenancy(conn) -> None:
+_READY_KEYS: set[str] = set()
+_INIT_LOCK = threading.Lock()
+
+
+def mark_initialized(key: str) -> None:
+    if key:
+        _READY_KEYS.add(key)
+
+
+def _execute_script(conn, statements) -> None:
+    execute_script = getattr(conn, "execute_script", None)
+    if execute_script is not None:
+        execute_script(statements)
+    else:  # raw sqlite3 connection (unit tests)
+        for statement in statements:
+            conn.execute(statement)
+
+
+def _insert_many(conn, table, columns, rows, conflict) -> None:
+    if not rows:
+        return
+    placeholders = ", ".join(
+        "(" + ", ".join("?" for _ in columns) + ")" for _ in rows)
+    params = [value for row in rows for value in row]
+    conn.execute(
+        f"INSERT INTO {table} ({', '.join(columns)}) VALUES "
+        f"{placeholders} ON CONFLICT ({conflict}) DO NOTHING", params)
+
+
+def init_tenancy(conn, force: bool = False) -> None:
     """Create tenant tables, seed reference data, migrate leads.
 
     Additive only: never drops or rewrites existing data.
+    Once per process/database when the connection carries a schema
+    key (app.Conn): route handlers call this on nearly every
+    request, and re-running ~100 DDL/seed statements against remote
+    Neon each time is what timed out Preview. Raw connections
+    without a key (unit tests) always run, preserving the old
+    re-runnable migration semantics; ``force`` does the same.
     """
-    for statement in _SCHEMA:
-        conn.execute(statement)
-    for table, columns in (("leads", _LEAD_COLUMNS),
-                           ("companies", _COMPANY_COLUMNS),
-                           ("subscription_plans", _PLAN_COLUMNS),
-                           ("lead_assignments", _ASSIGNMENT_COLUMNS)):
-        if getattr(conn, "pg", False):
-            for column, ddl in columns.items():
-                conn.execute(
-                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}")
-        else:
+    key = getattr(conn, "_schema_key", None)
+    if key and not force and key in _READY_KEYS:
+        return
+    with _INIT_LOCK:
+        if key and not force and key in _READY_KEYS:
+            return
+        _init_tenancy(conn)
+        if key:
+            _READY_KEYS.add(key)
+
+
+def _init_tenancy(conn) -> None:
+    _execute_script(conn, _SCHEMA)
+    tables = (("leads", _LEAD_COLUMNS),
+              ("companies", _COMPANY_COLUMNS),
+              ("subscription_plans", _PLAN_COLUMNS),
+              ("lead_assignments", _ASSIGNMENT_COLUMNS))
+    if getattr(conn, "pg", False):
+        _execute_script(conn, [
+            f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl}"
+            for table, columns in tables
+            for column, ddl in columns.items()])
+    else:
+        for table, columns in tables:
             cols = [r[1] for r in
                     conn.execute(f"PRAGMA table_info({table})").fetchall()]
-            for column, ddl in columns.items():
-                if column not in cols:
-                    conn.execute(
-                        f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-    for sort, (slug, name_ar, name_en, review) in enumerate(SPECIALTIES):
-        conn.execute(
-            "INSERT INTO specialties (slug, name_ar, name_en, requires_review, sort) "
-            "VALUES (?, ?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING",
-            (slug, name_ar, name_en, review, sort))
-    for sort, (slug, name_ar, nationwide) in enumerate(CITIES):
-        conn.execute(
-            "INSERT INTO cities (slug, name_ar, is_nationwide, sort) "
-            "VALUES (?, ?, ?, ?) ON CONFLICT (slug) DO NOTHING",
-            (slug, name_ar, nationwide, sort))
-    for sort, (code, ar, en, zh, days) in enumerate(SUBSCRIPTION_PLANS):
-        conn.execute(
-            "INSERT INTO subscription_plans (code, name_ar, name_en, "
-            "name_zh, duration_days, sort, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (code) DO NOTHING",
-            (code, ar, en, zh, days, sort, _now()))
-    for sort, (code, ar, en, zh) in enumerate(COMMERCIAL_PLANS):
-        conn.execute(
-            "INSERT INTO subscription_plans (code, name_ar, name_en, "
-            "name_zh, duration_days, price_sar, is_active, sort, "
-            "created_at) VALUES (?, ?, ?, ?, 30, ?, 1, ?, ?) "
-            "ON CONFLICT (code) DO NOTHING",
-            (code, ar, en, zh,
-             APPROVED_PLAN_DEFAULTS[code]["price_monthly_sar"],
-             10 + sort, _now()))
+            _execute_script(conn, [
+                f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
+                for column, ddl in columns.items() if column not in cols])
+    _insert_many(
+        conn, "specialties",
+        ("slug", "name_ar", "name_en", "requires_review", "sort"),
+        [(slug, name_ar, name_en, review, sort)
+         for sort, (slug, name_ar, name_en, review)
+         in enumerate(SPECIALTIES)], "slug")
+    _insert_many(
+        conn, "cities", ("slug", "name_ar", "is_nationwide", "sort"),
+        [(slug, name_ar, nationwide, sort)
+         for sort, (slug, name_ar, nationwide) in enumerate(CITIES)],
+        "slug")
+    now = _now()
+    _insert_many(
+        conn, "subscription_plans",
+        ("code", "name_ar", "name_en", "name_zh", "duration_days",
+         "sort", "created_at"),
+        [(code, ar, en, zh, days, sort, now)
+         for sort, (code, ar, en, zh, days)
+         in enumerate(SUBSCRIPTION_PLANS)], "code")
+    _insert_many(
+        conn, "subscription_plans",
+        ("code", "name_ar", "name_en", "name_zh", "duration_days",
+         "price_sar", "is_active", "sort", "created_at"),
+        [(code, ar, en, zh, 30,
+          APPROVED_PLAN_DEFAULTS[code]["price_monthly_sar"], 1,
+          10 + sort, now)
+         for sort, (code, ar, en, zh) in enumerate(COMMERCIAL_PLANS)],
+        "code")
     # Activate approved defaults on fresh plans and migrate the old
     # unapproved seed (inactive + NULL price) exactly once. If an
     # admin later deactivates or reprices a plan, its non-NULL price
@@ -493,27 +544,25 @@ def init_tenancy(conn) -> None:
             "COALESCE(moyasar_plan_id_annual, '') <> ''").fetchall():
         _record_provider_plan_versions(
             conn, _plan_view(row), actor="migration")
-    conn.execute(
+    _execute_script(conn, [
         "UPDATE companies SET subscription_started_at = created_at "
-        "WHERE subscription_started_at IS NULL")
-    conn.execute(
+        "WHERE subscription_started_at IS NULL",
         "UPDATE companies SET subscription_plan = 'trial' "
-        "WHERE subscription_plan IS NULL OR subscription_plan = ''")
-    # Phase 6 backfill (additive, idempotent): accepted assignments
-    # from earlier phases start processing at 'accepted', and every
-    # existing assignment gets its in-dashboard notification once.
-    conn.execute(
+        "WHERE subscription_plan IS NULL OR subscription_plan = ''",
+        # Phase 6 backfill (additive, idempotent): accepted
+        # assignments from earlier phases start processing at
+        # 'accepted', and every existing assignment gets its
+        # in-dashboard notification once.
         "UPDATE lead_assignments SET processing_status = 'accepted' "
         "WHERE status = 'accepted' "
-        "AND (processing_status IS NULL OR processing_status = '')")
-    conn.execute(
+        "AND (processing_status IS NULL OR processing_status = '')",
         "INSERT INTO company_notifications (company_id, lead_id, kind, "
         "alert_priority, created_at) "
         "SELECT company_id, lead_id, 'new_request', "
         "COALESCE(alert_priority, 0), sent_at FROM lead_assignments "
         "WHERE true "
-        "ON CONFLICT (company_id, lead_id, kind) DO NOTHING")
-
+        "ON CONFLICT (company_id, lead_id, kind) DO NOTHING",
+    ])
 
 # --- Companies / users ----------------------------------------------
 
