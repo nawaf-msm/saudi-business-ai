@@ -36,6 +36,16 @@ from typing import Any, Callable, Mapping, Optional, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
+# Explicit client identity: some API front doors (e.g. Cloudflare in
+# front of api.groq.com) reject urllib's default User-Agent with 403.
+USER_AGENT = "saudi-business-ai/0.1 (+https://nawaf-saudi-business-ai.vercel.app)"
+
+
+def _default_headers() -> dict[str, str]:
+    return {"Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT}
+
 CATEGORIES = ("Telecommunications", "Maintenance", "Construction", "Automation",
               "Technical Support", "Security & Surveillance", "Billing",
               "Networking", "Other")
@@ -733,20 +743,52 @@ def _result_from_parsed(parsed: dict[str, Any], *, source: str, model: Optional[
     )
 
 
+def _sanitize_error_snippet(exc: urllib.error.HTTPError) -> str:
+    """Short, safe excerpt of a provider error body (<=200 chars).
+
+    Surfaces the provider's own message (e.g. Groq's) in
+    fallback_reason/logs without leaking keys or tokens.
+    """
+    try:
+        raw = exc.read(2048) if hasattr(exc, "read") else b""
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    # Prefer the provider's structured error message when present.
+    try:
+        parsed = json.loads(text)
+        err = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err, dict) and err.get("message"):
+            text = str(err["message"])
+        elif isinstance(err, str) and err:
+            text = err
+    except (ValueError, TypeError):
+        pass
+    text = re.sub(r"gsk_[A-Za-z0-9_\-]+", "[redacted]", text)
+    text = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", text)
+    text = re.sub(r"sk-[A-Za-z0-9_\-]{8,}", "[redacted]", text)
+    text = " ".join(text.split())
+    return text[:200]
+
+
 def _call_json(opener: Callable[..., Any], request: urllib.request.Request,
                timeout: float, provider_name: str) -> Any:
     """POST via *opener* with per-provider timeout/error handling.
 
-    Error messages contain only the provider name and exception type --
-    never URLs with credentials, API keys, or customer data.
+    Error messages contain only the provider name, status code and a
+    short sanitized excerpt of the provider's error body -- never API
+    keys, tokens, or customer data.
     """
     try:
         with opener(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        # Safe diagnostics only: status code, never body/headers/key/data.
+        snippet = _sanitize_error_snippet(exc)
+        detail = f": {snippet}" if snippet else ""
         raise ProviderError(
-            f"{provider_name} provider HTTP {exc.code}") from exc
+            f"{provider_name} provider HTTP {exc.code}{detail}") from exc
     except (TimeoutError, urllib.error.URLError) as exc:
         reason = getattr(exc, "reason", exc)
         if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError):
@@ -850,7 +892,7 @@ class OllamaProvider:
         payload = json.dumps({"model": self.model, "prompt": prompt, "stream": False,
                               "format": "json", "think": False}).encode("utf-8")
         request = urllib.request.Request(self._endpoint(), data=payload,
-                                         headers={"Content-Type": "application/json"}, method="POST")
+                                         headers=_default_headers(), method="POST")
         data = _call_json(self._opener, request, self.timeout, self.name)
         parsed = _parse_model_json(data.get("response", "") if isinstance(data, dict) else data)
         return _result_from_parsed(parsed, source="ollama", model=self.model,
@@ -962,7 +1004,7 @@ class ExternalAIProvider:
             body = {"model": self.model, "input": prompt,
                     "response_format": "json"}
         payload = json.dumps(body).encode("utf-8")
-        headers = {"Content-Type": "application/json"}
+        headers = _default_headers()
         if self.settings.external_api_key:
             headers["Authorization"] = f"Bearer {self.settings.external_api_key}"
         request = urllib.request.Request(self.base_url, data=payload,
