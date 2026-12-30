@@ -104,9 +104,14 @@ confirm in the dashboard that its analysis shows the expected source
 - Multi-company accounts with server-side tenant isolation, customer
   accounts with own-request tracking, private consultations, manual
   subscriptions/invoices and a Moyasar payment layer (simulator-tested;
-  real Sandbox proof still pending merchant keys) are implemented
-  locally. Commercial plans stay inactive with blank prices/limits
-  until approved; no real payment is taken before that approval.
+  real Sandbox proof still pending merchant keys) are implemented.
+- **Approved and active plans (founder-approved 2026-12-31):**
+  Starter SAR 149/month (1,490/year), Business SAR 349/month
+  (3,490/year), Enterprise SAR 799/month (7,990/year); annual =
+  ten monthly payments; free one-week trial. Whether VAT is included
+  or added is **not yet decided** and must be disclosed before sale.
+  Electronic collection is not live until Moyasar Sandbox proof,
+  merchant activation, and tax/entity setup are complete.
 - No automatic customer messaging; replies remain human-approved drafts.
 - Customer request text is sent to Groq for analysis when enabled
   (disclosed in the site privacy note). Groq states it does not retain
