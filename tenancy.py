@@ -360,14 +360,15 @@ _COMPANY_COLUMNS = {
 SUBSCRIPTION_STATUSES = ("trial", "active", "expired", "suspended",
                          "paused", "cancelled", "past_due")
 INVOICE_STATUSES = ("draft", "due", "paid", "overdue", "cancelled")
-# Phase 8 plan fields (additive). Prices/limits stay NULL/empty and
-# the three commercial plans stay inactive until Nawaf approves
-# commercial values; nothing is invented here.
+# Phase 8 plan fields (additive). Approved launch values are seeded
+# below; VAT treatment remains explicitly undecided.
 _PLAN_COLUMNS = {
     "price_monthly_sar": "REAL",
     "price_annual_sar": "REAL",
     "max_requests": "INTEGER",
     "max_users": "INTEGER",
+    "max_cities": "INTEGER",
+    "max_specialties": "INTEGER",
     "allowed_cities": "TEXT DEFAULT ''",
     "allowed_specialties": "TEXT DEFAULT ''",
     "features": "TEXT DEFAULT ''",
@@ -381,6 +382,34 @@ COMMERCIAL_PLANS = [
     ("business", "الأعمال", "Business", "商务版"),
     ("enterprise", "المؤسسات", "Enterprise", "企业版"),
 ]
+# Approved 2026-12-31. Annual = ten monthly payments. VAT inclusion
+# is not decided, so no tax claim is encoded here.
+APPROVED_PLAN_DEFAULTS = {
+    "trial": {"duration_days": 7, "price_sar": 0,
+              "price_monthly_sar": 0, "price_annual_sar": None,
+              "max_requests": 20, "max_users": 2, "max_cities": 1,
+              "max_specialties": 1,
+              "features": ["dashboard", "internal_notifications"]},
+    "starter": {"duration_days": 30, "price_sar": 149,
+                "price_monthly_sar": 149, "price_annual_sar": 1490,
+                "max_requests": 50, "max_users": 3, "max_cities": 2,
+                "max_specialties": 2,
+                "features": ["dashboard", "internal_notifications",
+                             "invoices", "subscription_history"]},
+    "business": {"duration_days": 30, "price_sar": 349,
+                 "price_monthly_sar": 349, "price_annual_sar": 3490,
+                 "max_requests": 200, "max_users": 10, "max_cities": 5,
+                 "max_specialties": 4,
+                 "features": ["dashboard", "internal_notifications",
+                              "invoices", "subscription_history"]},
+    "enterprise": {"duration_days": 30, "price_sar": 799,
+                   "price_monthly_sar": 799, "price_annual_sar": 7990,
+                   "max_requests": 1000, "max_users": 25,
+                   "max_cities": None, "max_specialties": None,
+                   "features": ["dashboard", "internal_notifications",
+                                "invoices", "subscription_history",
+                                "all_kingdom", "all_specialties"]},
+}
 SUBSCRIPTION_PLANS = [
     ("trial", "تجريبية", "Trial", "试用", 7),
     ("monthly", "شهرية", "Monthly", "月度", 30),
@@ -432,9 +461,30 @@ def init_tenancy(conn) -> None:
         conn.execute(
             "INSERT INTO subscription_plans (code, name_ar, name_en, "
             "name_zh, duration_days, price_sar, is_active, sort, "
-            "created_at) VALUES (?, ?, ?, ?, NULL, NULL, 0, ?, ?) "
+            "created_at) VALUES (?, ?, ?, ?, 30, ?, 1, ?, ?) "
             "ON CONFLICT (code) DO NOTHING",
-            (code, ar, en, zh, 10 + sort, _now()))
+            (code, ar, en, zh,
+             APPROVED_PLAN_DEFAULTS[code]["price_monthly_sar"],
+             10 + sort, _now()))
+    # Activate approved defaults on fresh plans and migrate the old
+    # unapproved seed (inactive + NULL price) exactly once. If an
+    # admin later deactivates or reprices a plan, its non-NULL price
+    # prevents this migration from overwriting that decision.
+    for code, defaults in APPROVED_PLAN_DEFAULTS.items():
+        conn.execute(
+            "UPDATE subscription_plans SET duration_days = ?, "
+            "price_sar = ?, price_monthly_sar = ?, "
+            "price_annual_sar = ?, max_requests = ?, max_users = ?, "
+            "max_cities = ?, max_specialties = ?, features = ?, "
+            "is_active = 1, updated_at = ? WHERE code = ? AND "
+            "(price_monthly_sar IS NULL OR max_requests IS NULL)",
+            (defaults["duration_days"], defaults["price_sar"],
+             defaults["price_monthly_sar"],
+             defaults["price_annual_sar"], defaults["max_requests"],
+             defaults["max_users"], defaults["max_cities"],
+             defaults["max_specialties"],
+             json.dumps(defaults["features"], ensure_ascii=False),
+             _now(), code))
     # Phase 9 review backfill: existing external plan ids become
     # immutable plan versions (idempotent).
     for row in conn.execute(
@@ -684,6 +734,24 @@ def _eligible(company: dict, now: str, conn=None,
             if (max_requests is not None
                     and subscription_usage(conn, company) >= int(max_requests)):
                 return False
+            # Trial companies may explore coverage; finite city/spec
+            # counts bind paid active plans (request cap still binds).
+            for limit_key, table, join_table, ref_column in (() if company.get("subscription_plan") == "trial" else (
+                    ("max_cities", "cities", "company_cities", "city_id"),
+                    ("max_specialties", "specialties",
+                     "company_specialties", "specialty_id"))):
+                limit = plan.get(limit_key)
+                if limit is None:
+                    continue
+                slugs = [dict(r)["slug"] for r in conn.execute(
+                    f"SELECT t.slug FROM {join_table} j JOIN {table} t "
+                    f"ON t.id = j.{ref_column} WHERE j.company_id = ?",
+                    (company["id"],)).fetchall()]
+                # Nationwide coverage exceeds any finite city limit.
+                if len(slugs) > int(limit) or (
+                        limit_key == "max_cities"
+                        and "all-kingdom" in slugs):
+                    return False
     return True
 
 
@@ -1234,6 +1302,17 @@ def update_company_profile(conn, company_id: int, *, name, email, phone,
         specialties=specialties, cities=cities)
     if data is None:
         return False
+    current = company_profile(conn, company_id)
+    plan = _plan_row(conn, (current or {}).get("subscription_plan"))
+    if plan and (current or {}).get("subscription_plan") != "trial":
+        if (plan.get("max_cities") is not None and (
+                len(data["cities"]) > int(plan["max_cities"])
+                or "all-kingdom" in data["cities"])):
+            return False
+        if (plan.get("max_specialties") is not None
+                and len(data["specialties"])
+                > int(plan["max_specialties"])):
+            return False
     # Email must stay unique across other companies/users.
     clash = conn.execute(
         "SELECT id FROM users WHERE email = ? "
@@ -1585,7 +1664,8 @@ def _validate_plan_fields(conn, fields: dict) -> dict | None:
         if value is False:
             return None
         out["price_sar"] = value
-    for key in ("max_requests", "max_users", "duration_days"):
+    for key in ("max_requests", "max_users", "max_cities",
+                "max_specialties", "duration_days"):
         if key in fields:
             value = _clean_number(fields[key], integer=True)
             if value is False or value == 0:

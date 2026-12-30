@@ -1115,8 +1115,7 @@ _CONSULT_FALLBACK = {
 }
 
 # Documented site knowledge for the Arabic/English visitor assistant.
-# Prices below are a proposal only: they are not approved, activated, or
-# purchasable until the platform owner approves and enables a plan.
+# Approved launch prices/plans. VAT treatment remains undecided.
 SITE_KNOWLEDGE = (
     "Saudi Business AI documented facts: "
     "Available now inside the site: private Arabic/English AI consultation at /consultation; "
@@ -1129,30 +1128,30 @@ SITE_KNOWLEDGE = (
     "for customers. Service-provider companies pay the platform subscription; the platform takes no commission on "
     "the service value and does not collect the customer's service payment. WhatsApp and email are only for complaints "
     "and suggestions, never for consultation or service requests. "
-    "Proposed company prices, NOT approved, NOT activated and NOT purchasable yet: Starter SAR 149/month "
-    "(50 routed requests, 3 users, 2 cities, 2 specialties), Business SAR 349/month (200 requests, 10 users, "
-    "5 cities, 4 specialties), Enterprise SAR 799/month (1,000 requests, 25 users, all Kingdom, all specialties); "
-    "proposed annual prices SAR 1,490 / 3,490 / 7,990; proposed 7-day trial. Always label these as proposed and "
-    "unapproved if mentioned; VAT treatment is not decided. "
+    "Approved and active company plans: Starter SAR 149/month or SAR 1,490/year "
+    "(50 routed requests, 3 users, 2 cities, 2 specialties), Business SAR 349/month or SAR 3,490/year "
+    "(200 requests, 10 users, 5 cities, 4 specialties), Enterprise SAR 799/month or SAR 7,990/year "
+    "(1,000 requests, 25 users, all Kingdom, all specialties); annual equals ten monthly payments; "
+    "7-day trial. VAT inclusion/treatment is not decided, so do not claim prices include or exclude VAT. "
     "How to start as a visitor/customer: use /consultation for a private question, or submit the in-site service form "
     "with city and details and choose whether to consent to sharing; optionally create a customer account to track it. "
     "How to start as a company: register at /company/register, complete specialty/city profile, wait for platform "
-    "approval, then use the company dashboard; paid activation only after an approved plan is enabled."
+    "approval, then choose an active plan from the company subscription page."
 )
 
 _SITE_FAQ = {
     "ar": {
-        "price": "الاستشارة وطلبات الخدمة والشكاوى مجانية للعميل. أسعار اشتراك الشركات ما زالت مقترحة وغير معتمدة أو مفعلة أو قابلة للشراء حالياً: الأساسية 149 ريالاً شهرياً، والأعمال 349 ريالاً، والمؤسسات 799 ريالاً، مع تجربة مقترحة لسبعة أيام. لا تعتمد عليها كسعر نهائي، ولم يحسم شمولها ضريبة القيمة المضافة.",
+        "price": "الاستشارة وطلبات الخدمة والشكاوى مجانية للعميل. خطط الشركات معتمدة ومفعلة: الأساسية 149 ريالاً شهرياً أو 1,490 سنوياً (50 طلباً، 3 مستخدمين، مدينتان، تخصصان)، والأعمال 349 شهرياً أو 3,490 سنوياً (200 طلب، 10 مستخدمين، 5 مدن، 4 تخصصات)، والمؤسسات 799 شهرياً أو 7,990 سنوياً (1,000 طلب، 25 مستخدماً، كل المملكة وكل التخصصات). السنوي بسعر عشرة أشهر، والتجربة سبعة أيام. لم يحسم شمول الأسعار ضريبة القيمة المضافة أو إضافتها.",
         "services": "المتاح الآن داخل الموقع: استشارة ذكية خاصة بالعربية والإنجليزية، تحليل وتصنيف طلبات الخدمة والشكاوى، ربط الطلب بحد أقصى ثلاث شركات مناسبة فقط بعد موافقتك الصريحة ومطابقة التخصص والمدينة، حساب عميل لمتابعة الطلبات، تسجيل ولوحة مستقلة للشركات، استوديو أتمتة، ذكاء أعمال من بيانات فعلية، تحليل مستندات نصية، وبوابة مطورين بمفاتيح واجهة برمجية. الواتساب والإيميل للشكاوى والاقتراحات فقط.",
         "start": "للبدء كعميل: استخدم الاستشارة الذكية داخل الموقع لسؤال خاص، أو قدم طلب خدمة من النموذج مع المدينة والتفاصيل واختر الموافقة على المشاركة من عدمها، ويمكنك إنشاء حساب عميل لمتابعة الطلب. وللبدء كشركة: سجل من صفحة تسجيل الشركات، أكمل التخصصات والمدن، وانتظر اعتماد إدارة المنصة ثم استخدم لوحة الشركة.",
     },
     "en": {
-        "price": "Consultations, service requests and complaints are free for customers. Company subscription prices are still proposed only—not approved, activated or purchasable yet: Starter SAR 149/month, Business SAR 349/month and Enterprise SAR 799/month, with a proposed 7-day trial. Do not treat them as final; VAT treatment is undecided.",
+        "price": "Consultations, service requests and complaints are free for customers. Approved active company plans: Starter SAR 149/month or SAR 1,490/year (50 requests, 3 users, 2 cities, 2 specialties), Business SAR 349/month or SAR 3,490/year (200 requests, 10 users, 5 cities, 4 specialties), and Enterprise SAR 799/month or SAR 7,990/year (1,000 requests, 25 users, all Kingdom and specialties). Annual equals ten monthly payments; trial is 7 days. Whether VAT is included or added is not decided.",
         "services": "Available now inside the site: private Arabic/English AI consultation, analysis and classification of service requests and complaints, routing to at most three suitable companies only after your explicit consent and specialty/city matching, a customer account for tracking, company registration with an independent dashboard, Automation Studio, Business Intelligence from actual data, text-document analysis, and a Developer Portal with API keys. WhatsApp and email are only for complaints and suggestions.",
         "start": "As a customer, use the in-site smart consultation for a private question, or submit the service form with your city and details and choose whether to consent to sharing; you can also create a customer account to track the request. As a company, register on the company registration page, complete specialties and cities, wait for platform approval, then use the company dashboard.",
     },
     "zh": {
-        "price": "客户咨询、服务请求和投诉免费。企业订阅价格目前仅为提案，尚未批准、启用或开放购买：基础版每月149沙特里亚尔，商务版349里亚尔，企业版799里亚尔，并提议7天试用。请勿将其视为最终价格，增值税处理方式尚未决定。",
+        "price": "客户咨询、服务请求和投诉免费。企业套餐已批准并启用：基础版每月149沙特里亚尔或每年1,490里亚尔（50个请求、3名用户、2个城市、2个专业），商务版每月349或每年3,490里亚尔（200个请求、10名用户、5个城市、4个专业），企业版每月799或每年7,990里亚尔（1,000个请求、25名用户、全国和全部专业）。年付等于十个月价格，试用7天。价格是否含增值税尚未决定。",
         "services": "站内现已提供：阿拉伯语/英语私人智能咨询、服务请求与投诉分析和分类、经您明确同意并匹配专业与城市后最多分配给三家合适企业、客户账户跟踪、企业注册与独立仪表板、自动化工作室、基于实际数据的商业智能、文本文档分析和开发者门户。WhatsApp和电子邮件仅用于投诉与建议。",
         "start": "客户可在站内使用智能咨询，或填写包含城市和详情的服务表单并选择是否同意共享，也可创建客户账户跟踪请求。企业请在企业注册页注册，填写专业与城市，等待平台批准后使用企业仪表板。",
     },
@@ -1184,7 +1183,7 @@ def _consultation_prompt(message: str, language: str, history=None) -> str:
     context=" ".join(f"{h['role']}: {h['content']!r}" for h in history)
     return (
         "You are the Arabic/English AI assistant for Saudi Business AI inside the website. "
-        "Answer the visitor's question about services, proposed prices, how to start, and general "
+        "Answer the visitor's question about services, approved active prices, how to start, and general "
         "technical/business topics helpfully and concisely "
         f"in language code {language} (ar=Arabic, en=English, zh=Simplified Chinese). "
         + SITE_KNOWLEDGE + " "
