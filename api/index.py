@@ -15,20 +15,3 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import app  # noqa: E402,F401
 
 __all__ = ["app"]
-
-
-_fastapi_app = app
-
-
-async def app(scope, receive, send):
-    path = scope.get("path", "")
-    for prefix in ("/api/index.py", "/api/index"):
-        if path == prefix or path.startswith(prefix + "/"):
-            scope = dict(scope)
-            scope["path"] = path[len(prefix):] or "/"
-            scope["raw_path"] = scope["path"].encode()
-            break
-    await _fastapi_app(scope, receive, send)
-
-# Redeploy with Other preset
-
