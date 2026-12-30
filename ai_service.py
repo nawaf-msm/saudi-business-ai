@@ -23,6 +23,7 @@ draft response that a human must approve before any sending.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -32,6 +33,8 @@ import urllib.request
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Protocol, runtime_checkable
+
+logger = logging.getLogger(__name__)
 
 CATEGORIES = ("Telecommunications", "Maintenance", "Construction", "Automation",
               "Technical Support", "Security & Surveillance", "Billing",
@@ -740,6 +743,10 @@ def _call_json(opener: Callable[..., Any], request: urllib.request.Request,
     try:
         with opener(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        # Safe diagnostics only: status code, never body/headers/key/data.
+        raise ProviderError(
+            f"{provider_name} provider HTTP {exc.code}") from exc
     except (TimeoutError, urllib.error.URLError) as exc:
         reason = getattr(exc, "reason", exc)
         if isinstance(exc, TimeoutError) or isinstance(reason, TimeoutError):
@@ -1019,6 +1026,7 @@ def analyze_lead(message: str, *, name: str = "", phone: str = "", company: str 
         provider = provider if provider is not None else get_provider(settings)
     except Exception as exc:  # bad env config -> labelled fallback, never crash intake
         reason = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
+        logger.warning("AI provider configuration error: %s; keyword fallback used", reason)
         return fallback.analyze(message, name=name, phone=phone, company=company,
                                 service=service,
                                 fallback_reason=f"AI configuration error ({reason}); keyword fallback used.")
@@ -1037,15 +1045,18 @@ def analyze_lead(message: str, *, name: str = "", phone: str = "", company: str 
                       "Use a reachable model server or set AI_ALLOW_LOCALHOST_IN_PRODUCTION=true.")
         else:
             reason = "No AI model configured (set OLLAMA_URL to enable a local Ollama model)."
+        logger.warning("AI fallback: %s", reason)
         return fallback.analyze(message, name=name, phone=phone, company=company,
                                 service=service, fallback_reason=reason)
     try:
         return provider.analyze(message, name=name, phone=phone, company=company, service=service)
     except ProviderError as exc:  # disabled / unconfigured / timeout / bad output
+        logger.warning("AI provider failed: %s; keyword fallback used", exc)
         return fallback.analyze(
             message, name=name, phone=phone, company=company, service=service,
             fallback_reason=f"{exc}; keyword fallback used.")
     except Exception as exc:  # model down / unexpected -> labelled fallback
+        logger.warning("AI provider unavailable (%s); keyword fallback used", type(exc).__name__)
         return fallback.analyze(
             message, name=name, phone=phone, company=company, service=service,
             fallback_reason=f"AI model unavailable ({type(exc).__name__}); keyword fallback used.")

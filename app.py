@@ -467,7 +467,7 @@ function aiSection(x){let ai=x.ai_analysis;if(typeof ai==='string'){try{ai=JSON.
 let btn=`<div class="actions"><button class="copy" onclick="analyzeAgain(${x.id})">${T('analyzeAgain')}</button></div>`;
 if(!ai)return btn;
 let ex=ai.extracted_information||{},cl=ai.classification||{},ug=ai.urgency||{};
-let src=ai.is_ai?('AI · '+esc(ai.model||'')):T('fallbackLabel');
+let src=ai.is_ai?('AI · '+esc(ai.model||'')):(T('fallbackLabel')+(ai.fallback_reason?(' — '+esc(ai.fallback_reason)):''));
 return `<div class="meta" style="border-top:1px solid #e8ecf2;margin-top:10px;padding-top:10px">
 <b>${T('aiAnalysis')}</b> <span class="tag">${esc(src)}</span><br>
 ${T('category')}: ${esc(cl.category||ai.category||'')} — ${esc(cl.explanation||'')}<br>
