@@ -2082,6 +2082,12 @@ def stats(request: Request):
 def dashboard(request: Request):
     record_visit("/")
     return PUBLIC_HTML
+@app.get("/showcase.html", response_class=HTMLResponse)
+def showcase():
+    path = APP_DIR / "public" / "showcase.html"
+    if not path.is_file():
+        raise HTTPException(404, "Not Found")
+    return HTMLResponse(path.read_text(encoding="utf-8"))
 @app.get("/dashboard", response_class=HTMLResponse)
 def company_dashboard(request: Request):
     if not logged_in(request): return RedirectResponse("/login", status_code=303)
