@@ -10,3 +10,16 @@ No real payment or external AI call is made by these tests.
 isolation, source validation, citation, deletion, operations filters,
 measured metrics, approval-queue minimization, unknown token/cost
 fields, admin authorization and workspace controls.
+
+`tests/test_agent_reliability.py` covers deferred jobs, admin worker
+authorization, tool traceability/redaction, expired-lease recovery,
+transient retry, dead letter, analyzer timeout, cancellation, approval
+bypass, unauthorized tools, malicious owner knowledge, measurable
+evaluation, operations job/tool metrics and the complete labeled
+engineering workflow through internal follow-up. No external message,
+real payment or external AI call is made.
+
+`tests/test_platform_operations.py` covers event routing/deduplication/
+redaction, autonomy caps, pause behavior, control audit, command-center
+authorization (anonymous/company denied, admin allowed, AR/EN), real
+lead-intake event recording, redesign identity and unchanged prices.

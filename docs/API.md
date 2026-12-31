@@ -241,17 +241,32 @@ errors carry machine-readable codes (e.g. `provider_not_configured`,
 
 ## Agent orchestration (local, unreleased)
 - `POST /api/agent/tasks` — authenticated owner-scoped task creation;
-  idempotency key required.
+  idempotency key required. `background: true` queues durable analysis
+  for a worker; otherwise the job is drained in-request. Task detail
+  includes `jobs` and redacted `tool_calls`.
 - `GET /api/agent/tasks`, `GET /api/agent/tasks/{id}`
-- `POST /api/agent/tasks/{id}/clarify`
-- `POST /api/agent/tasks/{id}/approval` — approve/reject internal execution.
+- `POST /api/agent/tasks/{id}/clarify` — optional `background: true`.
+- `POST /api/agent/tasks/{id}/approval` — approve/reject internal
+  execution; optional `background: true` queues approved execution.
 - `POST /api/agent/tasks/{id}/cancel`
 - `POST /api/agent/knowledge` — create owner-scoped knowledge with source.
 - `GET /api/agent/knowledge?q=` — list/search only the caller's knowledge.
 - `DELETE /api/agent/knowledge/{id}` — delete only the caller's entry.
 - `GET /api/admin/agent-operations` — platform admin only; supports
   `status`, `owner_type`, `agent`, `error`, `date_from`, `date_to`.
-  Token/cost fields are `null` until provider usage tracking exists.
+  Includes job/tool status and duration metrics. Token/cost fields are
+  `null` until provider usage tracking exists.
+- `POST /api/admin/agent-worker/run-once` — platform admin only; claims
+  and executes at most one due durable job.
 - `GET /agent-workspace` — authenticated Arabic/English workspace with
   task details, clarification, approval/rejection, cancellation and
   knowledge management.
+
+## Platform operations (admin only)
+- `GET /api/admin/platform-operations` — agents, controls, events,
+  alerts, audit and measured counts; token/cost `null`.
+- `POST /api/admin/platform-operations/agents/{agent}/control` —
+  pause/resume and autonomy level (capped per agent).
+- `POST /api/admin/platform-operations/events` — record a validated,
+  deduplicated operational event (recommendation only).
+- `GET /admin/operations?lang=ar|en` — command center UI.
