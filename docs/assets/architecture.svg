@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-label="Saudi Business AI architecture diagram">
+<style>
+ .bg{fill:#0b1220}.card{fill:#12203a;stroke:#2dd4a7;stroke-width:1.5;rx:14}
+ .card2{fill:#16283f;stroke:#3b82f6;stroke-width:1.5;rx:14}
+ .warn{fill:#2a2113;stroke:#f5b544;stroke-width:1.5;stroke-dasharray:6 4;rx:14}
+ .t{fill:#f4f7fb;font-family:Arial,sans-serif;font-size:20px;font-weight:bold}
+ .s{fill:#b9c6d8;font-family:Arial,sans-serif;font-size:14px}
+ .h{fill:#2dd4a7;font-family:Arial,sans-serif;font-size:26px;font-weight:bold}
+ .ln{stroke:#7dd3fc;stroke-width:2;fill:none;marker-end:url(#a)}
+ .dl{stroke:#f5b544;stroke-width:2;fill:none;stroke-dasharray:6 4;marker-end:url(#a)}
+</style>
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 z" fill="#7dd3fc"/></marker></defs>
+<rect class="bg" width="1200" height="680"/>
+<text class="h" x="40" y="48">Saudi Business AI — Architecture</text>
+<text class="s" x="40" y="76">FastAPI on Vercel · Neon PostgreSQL · Groq / Ollama / labelled keyword fallback · Moyasar &amp; SMTP not activated</text>
+<g><rect class="card2" x="40" y="120" width="210" height="86"/><text class="t" x="60" y="155">Customers</text><text class="s" x="60" y="182">AR / EN / 中文 site</text></g>
+<g><rect class="card2" x="40" y="240" width="210" height="86"/><text class="t" x="60" y="275">Companies</text><text class="s" x="60" y="302">tenant dashboard</text></g>
+<g><rect class="card2" x="40" y="360" width="210" height="86"/><text class="t" x="60" y="395">Platform Admin</text><text class="s" x="60" y="422">plans · audit · billing</text></g>
+<g><rect class="card2" x="40" y="480" width="210" height="86"/><text class="t" x="60" y="515">Developer API</text><text class="s" x="60" y="542">read:summary keys</text></g>
+<g><rect class="card" x="360" y="190" width="320" height="300"/><text class="t" x="390" y="235">Vercel Serverless</text>
+<text class="s" x="390" y="268">api/index.py → FastAPI app.py (104 routes)</text>
+<text class="s" x="390" y="300">tenancy.py · payments.py · platform_features.py</text>
+<text class="s" x="390" y="332">ai_service.py · ui_design.py</text>
+<text class="s" x="390" y="374">Signed sessions · rate limits · CSRF checks</text>
+<text class="s" x="390" y="406">Security headers · owner-scoped records</text>
+<text class="s" x="390" y="448">Lead saved BEFORE AI analysis</text></g>
+<g><rect class="card" x="790" y="110" width="360" height="100"/><text class="t" x="820" y="150">Neon PostgreSQL</text><text class="s" x="820" y="180">production · 31 tables · SQLite locally</text></g>
+<g><rect class="card" x="790" y="250" width="360" height="130"/><text class="t" x="820" y="290">AI Providers</text>
+<text class="s" x="820" y="320">Groq (production, gated + daily cap)</text>
+<text class="s" x="820" y="346">Ollama Qwen3:8B (local dev only)</text>
+<text class="s" x="820" y="372">Keyword fallback: is_ai=false, labelled</text></g>
+<g><rect class="warn" x="790" y="420" width="360" height="90"/><text class="t" x="820" y="458">Moyasar Payments</text><text class="s" x="820" y="486">NOT LIVE — no keys, Sandbox pending</text></g>
+<g><rect class="warn" x="790" y="540" width="360" height="90"/><text class="t" x="820" y="578">SMTP / Brevo Email</text><text class="s" x="820" y="606">NOT ACTIVATED — sender unverified</text></g>
+<path class="ln" d="M250 163 H355"/><path class="ln" d="M250 283 H355"/><path class="ln" d="M250 403 H355"/><path class="ln" d="M250 523 H470 V495"/>
+<path class="ln" d="M680 260 H785"/><path class="ln" d="M680 340 H785"/>
+<path class="dl" d="M680 430 H785"/><path class="dl" d="M680 470 H785"/>
+<text class="s" x="40" y="650">Plans: Starter SAR 149/mo · Business 349 · Enterprise 799 · annual = 10 months · 7-day trial · VAT undecided</text>
+</svg>
