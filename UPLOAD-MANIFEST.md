@@ -41,6 +41,7 @@ Upload exactly these files to https://github.com/nawaf-msm/saudi-business-ai
 - `tests/test_phase10_gate1.py`
 - `tests/test_phase10_local.py`
 - `tests/test_premium_dark_ui.py`
+- `tests/test_design_patterns.py`
 - `tests/test_phase5_gaps.py`
 - `tests/test_phase9_review.py`
 - `tests/test_platform_admin.py`
@@ -64,6 +65,7 @@ Upload exactly these files to https://github.com/nawaf-msm/saudi-business-ai
 - `POLICIES.md`
 - `CLOUD-GATE1-AUDIT.md`
 - `CLOUD-FINAL-REPORT.md`
+- `DESIGN-PATTERNS.md`
 
 ## Never upload
 `.env` or any `.env.*` except `.env.example`; `leads.db` or any
