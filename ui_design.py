@@ -178,6 +178,37 @@ body[data-sky="night"]{background:linear-gradient(180deg,#050A18 0,var(--pd-bg) 
 body[data-sky="night"] .pd-stars,body[data-sky="night"] .pd-moon{display:block}
 body[data-sky="night"] .pd-sun{display:none}
 @media(prefers-reduced-motion:reduce){.pd-sun,.pd-moon{transition:none}}
+
+/* Text motion: flow, word wheel, soft reveal, scroll fill, underline, button fill.
+   Whole Arabic words only (never split letters, joining/diacritics preserved). */
+.pd-flow-text{background:linear-gradient(90deg,#fff 0%,#BFDBFE 30%,var(--pd-sky) 50%,#fff 75%,#BFDBFE 100%);background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent!important;animation:pdFlow 9s linear infinite}
+@keyframes pdFlow{to{background-position:-220% 0}}
+.pd-wordwheel{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px;font-weight:800;color:#DCE8FA}
+.pd-wheel{display:inline-block;height:1.9em;overflow:hidden;vertical-align:bottom;border:1px solid rgba(96,165,250,.5);border-radius:999px;padding:0 16px;background:rgba(9,15,30,.55)}
+.pd-wheel-track{display:flex;flex-direction:column;animation:pdWheel 10.4s var(--pd-ease) infinite}
+.pd-wheel-track span{display:block;height:1.9em;line-height:1.9em;white-space:nowrap;color:#fff}
+@keyframes pdWheel{0%,20%{transform:translateY(0)}25%,45%{transform:translateY(-1.9em)}50%,70%{transform:translateY(-3.8em)}75%,95%{transform:translateY(-5.7em)}100%{transform:translateY(-7.6em)}}
+.pd-section.pd-reveal,.pd-feature.pd-reveal{filter:blur(5px);transition:opacity var(--pd-dur-slow) var(--pd-ease-out),transform var(--pd-dur-slow) var(--pd-ease-out),filter var(--pd-dur-slow) var(--pd-ease-out);transition-delay:calc(var(--pd-index,0)*60ms)}
+.pd-section.pd-reveal.pd-inview,.pd-feature.pd-reveal.pd-inview{filter:blur(0)}
+.pd-scroll-fill{background:linear-gradient(90deg,var(--pd-text) var(--pd-fill,0%),#5B7296 var(--pd-fill,0%));-webkit-background-clip:text;background-clip:text;color:transparent!important}
+[dir="rtl"] .pd-scroll-fill{background:linear-gradient(270deg,var(--pd-text) var(--pd-fill,0%),#5B7296 var(--pd-fill,0%));-webkit-background-clip:text;background-clip:text}
+.pd-links a,.pd-footer a,.pd-sidebar a{background-image:linear-gradient(currentColor,currentColor);background-repeat:no-repeat;background-size:0% 2px;background-position:0 100%;transition:background-size var(--pd-dur) var(--pd-ease),color var(--pd-dur) var(--pd-ease)}
+[dir="rtl"] .pd-links a,[dir="rtl"] .pd-footer a,[dir="rtl"] .pd-sidebar a{background-position:100% 100%}
+.pd-links a:hover,.pd-links a:focus-visible,.pd-footer a:hover,.pd-footer a:focus-visible,.pd-sidebar a:hover,.pd-sidebar a:focus-visible,.pd-sidebar a.pd-active{background-size:100% 2px}
+button,.btn{position:relative;overflow:hidden;isolation:isolate}
+button::before,.btn::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,rgba(96,165,250,.0),rgba(147,197,253,.45),rgba(96,165,250,.0));transform:translateX(-101%);transition:transform var(--pd-dur-slow) var(--pd-ease)}
+[dir="rtl"] button::before,[dir="rtl"] .btn::before{transform:translateX(101%)}
+button:hover::before,.btn:hover::before,button:focus-visible::before,.btn:focus-visible::before{transform:translateX(0)}
+.pd-btn-ghost::before{background:var(--pd-primary)}
+.pd-btn-ghost:hover,.pd-btn-ghost:focus-visible{color:#fff!important}
+@media(prefers-reduced-motion:reduce){
+ .pd-flow-text{animation:none;background-position:0 0}
+ .pd-wheel-track{animation:none;transform:none}
+ .pd-section.pd-reveal,.pd-feature.pd-reveal{filter:none}
+ .pd-scroll-fill{--pd-fill:100%}
+ button::before,.btn::before{display:none}
+ .pd-links a,.pd-footer a,.pd-sidebar a{transition:none}
+}
 </style>
 """
 
@@ -389,6 +420,7 @@ function enhancePatterns(root){
   if(reducedMotion||!window.IntersectionObserver){n.classList.add('pd-inview');return;}
   var io=new IntersectionObserver(function(entries){entries.forEach(function(e){if(e.isIntersecting){n.classList.add('pd-inview');io.disconnect();}});},{threshold:.08});
   io.observe(n);});
+ textMotion(root);
 }
 
 function weatherWidget(){
@@ -431,10 +463,43 @@ function weatherWidget(){
  });
  load(cities[0][1],cities[0][2],cities[0][0]);
 }
+
+function textMotion(root){
+ root=root||document;
+ var hero=document.querySelector('.hero');
+ if(hero){
+  var h1=hero.querySelector('h1[data-i18n="hero"]')||hero.querySelector('h1');
+  if(h1)h1.classList.add('pd-flow-text');
+  if(path==='/'&&h1&&!hero.querySelector('.pd-wordwheel')){
+   var W={ar:['منصتنا',['تحلّل الطلب','تصنّف الأولوية','توجّه بموافقتك','تتابع حتى الإغلاق']],
+          en:['Our platform',['analyses the request','classifies priority','routes with your consent','tracks to closure']],
+          zh:['我们的平台',['分析请求','划分优先级','经您同意后分配','跟踪至完成']]}[lang()];
+   var words=W[1].concat(W[1][0]);
+   var wheel=el('<div class="pd-wordwheel"><span>'+esc(W[0])+'</span>'
+    +'<span class="pd-wheel" role="text" aria-label="'+esc(W[1].join('، '))+'"><span class="pd-wheel-track" aria-hidden="true">'
+    +words.map(function(w){return '<span>'+esc(w)+'</span>';}).join('')
+    +'</span></span></div>');
+   h1.insertAdjacentElement('afterend',wheel);
+  }
+ }
+ root.querySelectorAll('.pd-section h2').forEach(function(n){n.classList.add('pd-scroll-fill');});
+ if(window.__pdFillBound)return;window.__pdFillBound=true;
+ var ticking=false;
+ function fill(){
+  document.querySelectorAll('.pd-scroll-fill').forEach(function(n){
+   if(reducedMotion){n.style.setProperty('--pd-fill','100%');return;}
+   var r=n.getBoundingClientRect(),vh=innerHeight||1;
+   var k=Math.max(0,Math.min(1,(vh-r.top)/(vh*0.55)));
+   n.style.setProperty('--pd-fill',(k*100).toFixed(1)+'%');
+  });ticking=false;
+ }
+ window.addEventListener('scroll',function(){if(!ticking){ticking=true;requestAnimationFrame(fill);}},{passive:true});
+ window.addEventListener('resize',fill);fill();
+}
 function refresh(){
- document.querySelectorAll('.pd-nav,.pd-sidebar,.pd-footer,#pd-home-sections').forEach(function(n){n.remove();});
+ document.querySelectorAll('.pd-nav,.pd-sidebar,.pd-footer,#pd-home-sections,.pd-wordwheel').forEach(function(n){n.remove();});
  document.body.classList.remove('pd-has-sidebar');
- buildNav();buildSidebar();homeSections();weatherWidget();decorateStatus();skeletons();enhancePatterns();
+ buildNav();buildSidebar();homeSections();weatherWidget();decorateStatus();skeletons();enhancePatterns();textMotion();
 }
 document.addEventListener('DOMContentLoaded',refresh);
 if(document.readyState!=='loading')refresh();
