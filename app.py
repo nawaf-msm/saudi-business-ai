@@ -142,7 +142,7 @@ def db(_ensure_schema: bool = True):
 # payments.py / platform_features.py change. A database already at
 # this version skips every CREATE/ALTER/seed on cold start: one
 # indexed lookup instead of hundreds of round-trips to Neon.
-SCHEMA_VERSION = "2027-01-01-orchestration-v1"
+SCHEMA_VERSION = "2027-01-01-orchestration-v2"
 _DB_READY_KEYS: set[str] = set()
 _DB_INIT_LOCK = threading.Lock()
 _CONSULTATION_READY_KEYS: set[str] = set()
@@ -2825,6 +2825,12 @@ class AgentClarification(BaseModel):
 class AgentApprovalDecision(BaseModel):
     approve: bool
 
+class AgentKnowledgeCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    body: str = Field(min_length=10, max_length=20000)
+    source_url: str = Field(default="", max_length=500)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+
 def _agent_owner(request):
     identity = require_identity(request)
     owner = orchestration.owner_for_identity(identity)
@@ -2911,11 +2917,43 @@ def api_agent_task_cancel(task_id: int, request: Request):
         raise HTTPException(404, "Task not found")
     return task
 
+@app.post("/api/agent/knowledge", status_code=201)
+def api_agent_knowledge_create(payload: AgentKnowledgeCreate, request: Request):
+    _, owner = _agent_owner(request)
+    if rate_limited(f"knowledge:{owner[0]}:{owner[1]}:{client_ip(request)}", 60, 3600):
+        raise HTTPException(429, "Too many knowledge entries")
+    with db() as conn:
+        try:
+            return orchestration.create_knowledge(
+                conn, owner, title=payload.title, body=payload.body,
+                source_url=payload.source_url, tags=payload.tags)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+@app.get("/api/agent/knowledge")
+def api_agent_knowledge(request: Request, q: str = ""):
+    _, owner = _agent_owner(request)
+    with db() as conn:
+        return {"knowledge": orchestration.list_knowledge(conn, owner, query=q)}
+
+@app.delete("/api/agent/knowledge/{knowledge_id}")
+def api_agent_knowledge_delete(knowledge_id: int, request: Request):
+    _, owner = _agent_owner(request)
+    with db() as conn:
+        if not orchestration.delete_knowledge(conn, owner, knowledge_id):
+            raise HTTPException(404, "Knowledge not found")
+    return {"deleted": True, "knowledge_id": knowledge_id}
+
 @app.get("/api/admin/agent-operations")
-def api_admin_agent_operations(request: Request):
+def api_admin_agent_operations(request: Request, status: str = "",
+                               owner_type: str = "", agent: str = "",
+                               error: str = "", date_from: str = "",
+                               date_to: str = ""):
     _require_platform_admin(request)
     with db() as conn:
-        return orchestration.operations(conn)
+        return orchestration.operations(
+            conn, status=status, owner_type=owner_type, agent=agent,
+            error=error, date_from=date_from, date_to=date_to)
 
 @app.get("/agent-workspace", response_class=HTMLResponse)
 def agent_workspace_page(request: Request, lang: str = "ar"):
@@ -2940,23 +2978,58 @@ pre{{white-space:pre-wrap;word-break:break-word}}a{{color:#60A5FA}}</style></hea
 <textarea name="request_text" required minlength="10" maxlength="8000"
 placeholder="Engineering, network, security or business request / طلب هندسي أو تجاري"></textarea>
 <button>{'إنشاء مهمة' if ar else 'Create task'}</button></form>
-<div id="tasks"></div><pre id="out" aria-live="polite"></pre></main><script>
-const out=document.getElementById('out'),tasks=document.getElementById('tasks');
+<div id="tasks"></div>
+<form id="kf" class="card"><h2>{'ذاكرة المعرفة' if ar else 'Knowledge memory'}</h2>
+<input name="title" required maxlength="160" placeholder="Title / العنوان">
+<input name="source_url" maxlength="500" placeholder="Source URL / رابط المصدر">
+<input name="tags" maxlength="200" placeholder="Tags, comma separated / وسوم">
+<textarea name="body" required minlength="10" maxlength="20000"
+placeholder="Company knowledge / معرفة الشركة"></textarea>
+<button>{'حفظ المعرفة' if ar else 'Save knowledge'}</button></form>
+<div id="knowledge"></div><pre id="out" aria-live="polite"></pre></main><script>
+const out=document.getElementById('out'),tasks=document.getElementById('tasks'),
+knowledge=document.getElementById('knowledge');
 function esc(v){{const d=document.createElement('div');d.textContent=String(v??'');return d.innerHTML}}
 async function load(){{const d=await (await fetch('/api/agent/tasks')).json();
-tasks.innerHTML=d.tasks.map(t=>`<section class="card"><b>#${{t.id}} ${{esc(t.title)}}</b>
-<p>${{esc(t.status)}} · ${{esc(t.current_step)}}</p>
-${{t.status==='awaiting_approval'?`<button onclick="decide(${{t.id}},true)">Approve</button>
-<button onclick="decide(${{t.id}},false)">Reject</button>`:''}}</section>`).join('')}}
-async function decide(id,approve){{const r=await fetch(`/api/agent/tasks/${{id}}/approval`,
-{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{approve}})}});
-out.textContent=JSON.stringify(await r.json(),null,2);load()}}
+tasks.innerHTML=d.tasks.map(t=>{{const c=t.context||{{}},r=t.result||{{}};
+const missing=(c.missing_information||[]).map(esc).join(', ');
+const matches=(r.matches||[]).map(m=>`<li>${{esc(m.company_name)}} · ${{esc(m.score)}} · ${{esc((m.reasons||[]).join(', '))}}</li>`).join('');
+const cites=(c.knowledge_citations||[]).map(x=>`<li>${{esc(x.title)}} ${{x.source_url?`<a href="${{esc(x.source_url)}}" rel="noopener noreferrer">${{esc(x.source_url)}}</a>`:''}}</li>`).join('');
+return `<section class="card"><b>#${{t.id}} ${{esc(t.title)}}</b>
+<p>${{esc(t.status)}} · ${{esc(t.current_step)}} · ${{esc(c.agent_version||'')}}</p>
+${{missing?`<p>Missing / ناقص: ${{missing}}</p>`:''}}
+<details><summary>Plan, matches & sources / الخطة والمطابقات والمصادر</summary>
+<pre>${{esc(JSON.stringify(r.plan||[],null,2))}}</pre>
+${{matches?`<ul>${{matches}}</ul>`:''}}${{cites?`<ul>${{cites}}</ul>`:''}}</details>
+${{t.status==='awaiting_approval'?`<button onclick="decide(${{t.id}},true)">Approve / موافقة</button>
+<button onclick="decide(${{t.id}},false)">Reject / رفض</button>`:''}}
+${{t.status==='clarification_required'?`<input id="clarify-${{t.id}}" maxlength="2000" placeholder="Clarification / التوضيح">
+<button onclick="clarifyTask(${{t.id}})">Send / إرسال</button>`:''}}
+${{!['completed','canceled'].includes(t.status)?`<button onclick="cancelTask(${{t.id}})">Cancel / إلغاء</button>`:''}}
+</section>`}}).join('')}}
+async function show(r){{out.textContent=JSON.stringify(await r.json(),null,2);load();loadKnowledge()}}
+async function decide(id,approve){{show(await fetch(`/api/agent/tasks/${{id}}/approval`,
+{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{approve}})}}))}}
+async function clarifyTask(id){{const text=document.getElementById('clarify-'+id).value;
+show(await fetch(`/api/agent/tasks/${{id}}/clarify`,{{method:'POST',
+headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{text}})}}))}}
+async function cancelTask(id){{show(await fetch(`/api/agent/tasks/${{id}}/cancel`,{{method:'POST'}}))}}
+async function loadKnowledge(){{const d=await (await fetch('/api/agent/knowledge')).json();
+knowledge.innerHTML=(d.knowledge||[]).map(k=>`<section class="card"><b>${{esc(k.title)}}</b>
+<p>${{esc((k.tags||[]).join(', '))}}</p><p>${{esc(k.body.slice(0,300))}}</p>
+<button onclick="deleteKnowledge(${{k.id}})">Delete / حذف</button></section>`).join('')}}
+async function deleteKnowledge(id){{show(await fetch('/api/agent/knowledge/'+id,{{method:'DELETE'}}))}}
 document.getElementById('f').onsubmit=async e=>{{e.preventDefault();
 const body=Object.fromEntries(new FormData(e.target));body.language='{ 'ar' if ar else 'en'}';
 body.idempotency_key='web-'+Date.now()+'-'+Math.random().toString(16).slice(2);
-const r=await fetch('/api/agent/tasks',{{method:'POST',headers:{{'Content-Type':'application/json'}},
-body:JSON.stringify(body)}});out.textContent=JSON.stringify(await r.json(),null,2);load()}};
-load();</script></body></html>""")
+show(await fetch('/api/agent/tasks',{{method:'POST',headers:{{'Content-Type':'application/json'}},
+body:JSON.stringify(body)}}))}};
+document.getElementById('kf').onsubmit=async e=>{{e.preventDefault();
+const body=Object.fromEntries(new FormData(e.target));
+body.tags=body.tags.split(',').map(x=>x.trim()).filter(Boolean);
+show(await fetch('/api/agent/knowledge',{{method:'POST',headers:{{'Content-Type':'application/json'}},
+body:JSON.stringify(body)}}))}};
+load();loadKnowledge();</script></body></html>""")
 
 @app.get("/api/tools/automation/rules")
 def api_automation_rules(request: Request):
