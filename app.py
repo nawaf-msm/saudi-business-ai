@@ -1710,7 +1710,7 @@ async def security_headers(request, call_next):
     response.headers.setdefault("X-Frame-Options","DENY")
     response.headers.setdefault("Referrer-Policy","no-referrer")
     response.headers.setdefault("Content-Security-Policy","frame-ancestors 'none'; base-uri 'self'")
-    response.headers.setdefault("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Permissions-Policy","camera=(), microphone=(), geolocation=(self)")
     if os.getenv("APP_ENV","").lower()=="production" or request.headers.get("x-forwarded-proto")=="https":
         response.headers.setdefault("Strict-Transport-Security","max-age=31536000; includeSubDomains")
     if request.url.path.startswith(("/dashboard","/login","/company/","/admin/","/api/leads","/api/export","/api/stats","/api/company","/api/admin","/api/payments","/company/invoices")):

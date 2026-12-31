@@ -21,7 +21,7 @@ DESIGN_CSS = r"""
  --pd-radius:16px;--pd-radius-sm:10px;--pd-space:18px;
  --pd-shadow:0 18px 45px rgba(0,0,0,.38);
  --pd-ease:cubic-bezier(.22,1,.36,1);--pd-ease-out:cubic-bezier(.16,1,.3,1);
- --pd-dur-fast:160ms;--pd-dur:280ms;--pd-dur-slow:560ms;
+ --pd-dur-fast:160ms;--pd-dur:280ms;--pd-dur-slow:380ms;
  --pd-font:"IBM Plex Sans Arabic","Segoe UI",Tahoma,Arial,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
  color-scheme:dark;
 }
@@ -156,6 +156,28 @@ details.pd-faq[open] summary::after{transform:rotate(45deg)}
 @media(prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important;scroll-behavior:auto!important}
 }
+
+/* Live sky / weather (Open-Meteo), technical SaaS identity retained */
+body[data-sky="day"]{background:linear-gradient(180deg,#123B7A 0,#0B1B3A 360px,var(--pd-bg) 760px)!important}
+body[data-sky="dawn"],body[data-sky="dusk"]{background:linear-gradient(180deg,#3B2A5E 0,#123B7A 380px,var(--pd-bg) 780px)!important}
+body[data-sky="night"]{background:linear-gradient(180deg,#050A18 0,var(--pd-bg) 520px)!important}
+.hero{position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at var(--pd-sun-x,80%) var(--pd-sun-y,10%),rgba(250,204,21,.28),transparent 34%),linear-gradient(120deg,transparent,rgba(96,165,250,.12),transparent);pointer-events:none}
+.hero>*{position:relative;z-index:1}
+.pd-sky{margin-top:20px;background:rgba(9,15,30,.58);border:1px solid rgba(96,165,250,.45);border-radius:18px;padding:16px;backdrop-filter:blur(10px)}
+.pd-sky-top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.pd-temp{font-size:34px;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
+.pd-sky-meta{color:#DCE8FA;font-size:13px}
+.pd-sky-controls{display:flex;gap:8px;flex-wrap:wrap}.pd-sky-controls select{min-height:42px}
+.pd-arc{position:relative;height:92px;margin-top:8px;border-bottom:1px solid rgba(147,197,253,.45);overflow:hidden}
+.pd-arc::before{content:"";position:absolute;inset:18px 4% -70px;border:1px dashed rgba(147,197,253,.55);border-radius:50%}
+.pd-sun,.pd-moon{position:absolute;width:34px;height:34px;border-radius:50%;transform:translate(-50%,-50%);transition:left 380ms var(--pd-ease),top 380ms var(--pd-ease)}
+.pd-sun{background:radial-gradient(circle,#FFF7CC,#FACC15 58%,#F59E0B);box-shadow:0 0 28px rgba(250,204,21,.85)}
+.pd-moon{background:radial-gradient(circle at 35% 35%,#fff,#CBD5E1 65%,#94A3B8);box-shadow:0 0 22px rgba(226,232,240,.7);display:none}
+.pd-stars{position:absolute;inset:0;display:none;background-image:radial-gradient(circle,#fff 1px,transparent 1.5px),radial-gradient(circle,#BFDBFE 1px,transparent 1.5px);background-size:72px 48px,113px 67px;opacity:.75}
+body[data-sky="night"] .pd-stars,body[data-sky="night"] .pd-moon{display:block}
+body[data-sky="night"] .pd-sun{display:none}
+@media(prefers-reduced-motion:reduce){.pd-sun,.pd-moon{transition:none}}
 </style>
 """
 
@@ -356,7 +378,7 @@ function enhancePatterns(root){
   if(reducedMotion||!window.IntersectionObserver){render(target);return;}
   render(0);
   var io=new IntersectionObserver(function(entries){entries.forEach(function(e){if(!e.isIntersecting)return;io.disconnect();
-   var start=performance.now(),duration=700;
+   var start=performance.now(),duration=360;
    function frame(now){var k=Math.min(1,(now-start)/duration);var eased=1-Math.pow(1-k,4);render(target*eased);
     if(k<1)requestAnimationFrame(frame);}requestAnimationFrame(frame);});},{threshold:.35});
   io.observe(n);
@@ -368,10 +390,51 @@ function enhancePatterns(root){
   var io=new IntersectionObserver(function(entries){entries.forEach(function(e){if(e.isIntersecting){n.classList.add('pd-inview');io.disconnect();}});},{threshold:.08});
   io.observe(n);});
 }
+
+function weatherWidget(){
+ if(path!=='/'||document.getElementById('pd-sky'))return;
+ var hero=document.querySelector('.hero');if(!hero)return;
+ var L=lang(),W={ar:{title:'الطقس المباشر',locate:'استخدام موقعي',manual:'اختر المدينة',loading:'جارٍ جلب الطقس الحقيقي…',err:'تعذر جلب الطقس، اختر مدينة أو حاول لاحقاً.',sunrise:'الشروق',sunset:'الغروب',source:'المصدر: Open-Meteo'},
+ en:{title:'Live weather',locate:'Use my location',manual:'Choose a city',loading:'Loading real weather…',err:'Weather unavailable. Choose a city or try later.',sunrise:'Sunrise',sunset:'Sunset',source:'Source: Open-Meteo'},
+ zh:{title:'实时天气',locate:'使用我的位置',manual:'选择城市',loading:'正在获取真实天气…',err:'天气暂不可用，请选择城市或稍后重试。',sunrise:'日出',sunset:'日落',source:'来源：Open-Meteo'}}[L];
+ var cities=[['Riyadh',24.7136,46.6753],['Jeddah',21.4858,39.1925],['Dammam',26.4207,50.0888],['Khobar',26.2172,50.1971],['Makkah',21.3891,39.8579],['Madinah',24.5247,39.5692],['Abha',18.2164,42.5053],['Tabuk',28.3838,36.5550]];
+ var box=el('<section class="pd-sky" id="pd-sky" aria-live="polite"><div class="pd-sky-top"><div><b>'+esc(W.title)+'</b><div class="pd-temp" data-temp>--°C</div><div class="pd-sky-meta" data-meta>'+esc(W.loading)+'</div></div><div class="pd-sky-controls"><select aria-label="'+esc(W.manual)+'"><option value="">'+esc(W.manual)+'</option>'+cities.map(function(c,i){return '<option value="'+i+'">'+c[0]+'</option>';}).join('')+'</select><button type="button" data-locate>'+esc(W.locate)+'</button></div></div><div class="pd-arc" aria-hidden="true"><div class="pd-stars"></div><div class="pd-sun"></div><div class="pd-moon"></div></div><div class="pd-sky-meta" data-times></div></section>');
+ hero.appendChild(box);
+ var codes={0:'☀',1:'🌤',2:'⛅',3:'☁',45:'🌫',48:'🌫',51:'🌦',53:'🌦',55:'🌦',61:'🌧',63:'🌧',65:'🌧',71:'❄',80:'🌦',81:'🌧',82:'⛈',95:'⛈',96:'⛈',99:'⛈'};
+ function place(data){
+  var now=Date.now(),sr=new Date(data.daily.sunrise[0]).getTime(),ss=new Date(data.daily.sunset[0]).getTime();
+  var day=now>=sr&&now<=ss,k=day?(now-sr)/Math.max(1,ss-sr):((now<sr?now+86400000:now)-ss)/Math.max(1,(sr+86400000)-ss);
+  k=Math.max(0,Math.min(1,k));var x=6+k*88,y=78-Math.sin(k*Math.PI)*58;
+  var orb=box.querySelector(day?'.pd-sun':'.pd-moon');orb.style.left=x+'%';orb.style.top=y+'%';
+  document.body.dataset.sky=!day?'night':(k<.12?'dawn':k>.88?'dusk':'day');
+  document.documentElement.style.setProperty('--pd-sun-x',x+'%');document.documentElement.style.setProperty('--pd-sun-y',y+'%');
+ }
+ function show(data,label){
+  box.querySelector('[data-temp]').textContent=(codes[data.current.weather_code]||'◐')+' '+Math.round(data.current.temperature_2m)+'°C';
+  box.querySelector('[data-meta]').textContent=label+' • '+W.source;
+  box.querySelector('[data-times]').textContent=W.sunrise+': '+data.daily.sunrise[0].slice(11,16)+' • '+W.sunset+': '+data.daily.sunset[0].slice(11,16);
+  place(data);clearInterval(box._timer);box._timer=setInterval(function(){place(data);},60000);
+ }
+ function load(lat,lon,label){
+  var key='pd-weather-'+lat.toFixed(2)+'-'+lon.toFixed(2);
+  try{var c=JSON.parse(localStorage.getItem(key)||'null');if(c&&Date.now()-c.t<1800000){show(c.d,label);return;}}catch(e){}
+  var url='https://api.open-meteo.com/v1/forecast?latitude='+encodeURIComponent(lat)+'&longitude='+encodeURIComponent(lon)+'&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&timezone=auto&forecast_days=1';
+  fetch(url).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();}).then(function(d){
+   if(!d.current||!d.daily)throw new Error('bad');try{localStorage.setItem(key,JSON.stringify({t:Date.now(),d:d}));}catch(e){}show(d,label);
+  }).catch(function(){box.querySelector('[data-meta]').textContent=W.err;});
+ }
+ box.querySelector('select').addEventListener('change',function(){var c=cities[this.value];if(c)load(c[1],c[2],c[0]);});
+ box.querySelector('[data-locate]').addEventListener('click',function(){
+  if(!navigator.geolocation){box.querySelector('[data-meta]').textContent=W.err;return;}
+  navigator.geolocation.getCurrentPosition(function(pos){load(pos.coords.latitude,pos.coords.longitude,L==='ar'?'موقعك الحالي':'Your location');},
+   function(){box.querySelector('[data-meta]').textContent=W.err;},{timeout:8000,maximumAge:1800000});
+ });
+ load(cities[0][1],cities[0][2],cities[0][0]);
+}
 function refresh(){
  document.querySelectorAll('.pd-nav,.pd-sidebar,.pd-footer,#pd-home-sections').forEach(function(n){n.remove();});
  document.body.classList.remove('pd-has-sidebar');
- buildNav();buildSidebar();homeSections();decorateStatus();skeletons();enhancePatterns();
+ buildNav();buildSidebar();homeSections();weatherWidget();decorateStatus();skeletons();enhancePatterns();
 }
 document.addEventListener('DOMContentLoaded',refresh);
 if(document.readyState!=='loading')refresh();
