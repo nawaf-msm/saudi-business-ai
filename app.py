@@ -25,6 +25,7 @@ from ai_service import analyze_document, analyze_lead, answer_consultation  # no
 import tenancy  # noqa: E402
 import payments  # noqa: E402
 import platform_features  # noqa: E402
+import orchestration  # noqa: E402
 from ui_design import inject_design  # noqa: E402
 DB_PATH = Path(os.getenv("DATABASE_PATH", APP_DIR / "leads.db"))
 
@@ -141,7 +142,7 @@ def db(_ensure_schema: bool = True):
 # payments.py / platform_features.py change. A database already at
 # this version skips every CREATE/ALTER/seed on cold start: one
 # indexed lookup instead of hundreds of round-trips to Neon.
-SCHEMA_VERSION = "2026-12-31-preview-init-v1"
+SCHEMA_VERSION = "2027-01-01-orchestration-v1"
 _DB_READY_KEYS: set[str] = set()
 _DB_INIT_LOCK = threading.Lock()
 _CONSULTATION_READY_KEYS: set[str] = set()
@@ -154,6 +155,7 @@ def _mark_db_ready(*keys: str) -> None:
             tenancy.mark_initialized(key)
             payments.mark_initialized(key)
             platform_features.mark_initialized(key)
+            orchestration.mark_initialized(key)
             _CONSULTATION_READY_KEYS.add(key)
 
 
@@ -229,6 +231,7 @@ def init_db(force: bool = False) -> None:
             tenancy.init_tenancy(conn, force=True)
             payments.init_payments(conn, force=True)
             platform_features.init_platform_features(conn, force=True)
+            orchestration.init_orchestration(conn, force=True)
             _init_consultation_followups(conn, _cache=False)
             conn.execute_script([
                 "CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at)",
@@ -2806,6 +2809,154 @@ def document_intelligence_page(request: Request, lang: str = "ar"):
 def developer_portal_page(request: Request, lang: str = "ar"):
     return _tool_page_response(request, "developer", lang)
 
+
+
+# --- Saudi Business Orchestration Engine (additive, approval-gated) ---
+class AgentTaskCreate(BaseModel):
+    title: str = Field(default="", max_length=160)
+    request_text: str = Field(min_length=10, max_length=8000)
+    language: Literal["ar", "en", "zh"] = "ar"
+    lead_id: int | None = None
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+class AgentClarification(BaseModel):
+    text: str = Field(min_length=2, max_length=2000)
+
+class AgentApprovalDecision(BaseModel):
+    approve: bool
+
+def _agent_owner(request):
+    identity = require_identity(request)
+    owner = orchestration.owner_for_identity(identity)
+    if owner is None:
+        raise HTTPException(403, "Forbidden")
+    return identity, owner
+
+def _agent_analyzer(text, *, language):
+    return analyze_lead(text)  # language is detected by ai_service
+
+@app.post("/api/agent/tasks", status_code=201)
+def api_agent_task_create(payload: AgentTaskCreate, request: Request):
+    identity, owner = _agent_owner(request)
+    if rate_limited(f"agent:{owner[0]}:{owner[1]}:{client_ip(request)}", 20, 3600):
+        raise HTTPException(429, "Too many agent tasks")
+    with db() as conn:
+        if payload.lead_id is not None and not lead_visible(conn, identity, payload.lead_id):
+            raise HTTPException(404, "Lead not found")
+        try:
+            task, created = orchestration.create_task(
+                conn, owner, title=payload.title,
+                request_text=payload.request_text, language=payload.language,
+                lead_id=payload.lead_id,
+                idempotency_key=payload.idempotency_key,
+                analyzer=_agent_analyzer)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+    return JSONResponse(task, status_code=201 if created else 200)
+
+@app.get("/api/agent/tasks")
+def api_agent_tasks(request: Request, status: str = ""):
+    identity, owner = _agent_owner(request)
+    with db() as conn:
+        return {"tasks": orchestration.list_tasks(
+            conn, owner, admin=identity["role"] == "platform_admin",
+            status=status)}
+
+@app.get("/api/agent/tasks/{task_id}")
+def api_agent_task(task_id: int, request: Request):
+    identity, owner = _agent_owner(request)
+    with db() as conn:
+        task = orchestration.get_task(
+            conn, owner, task_id,
+            admin=identity["role"] == "platform_admin")
+    if not task:
+        raise HTTPException(404, "Task not found")
+    return task
+
+@app.post("/api/agent/tasks/{task_id}/clarify")
+def api_agent_task_clarify(task_id: int, payload: AgentClarification,
+                           request: Request):
+    identity, owner = _agent_owner(request)
+    with db() as conn:
+        try:
+            task = orchestration.clarify(
+                conn, owner, task_id, payload.text, _agent_analyzer)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+    if not task:
+        raise HTTPException(404, "Task not found")
+    return task
+
+@app.post("/api/agent/tasks/{task_id}/approval")
+def api_agent_task_approval(task_id: int, payload: AgentApprovalDecision,
+                            request: Request):
+    identity, owner = _agent_owner(request)
+    with db() as conn:
+        try:
+            task = orchestration.decide_approval(
+                conn, owner, task_id, approve=payload.approve,
+                actor=f"{owner[0]}:{owner[1]}")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc))
+    if not task:
+        raise HTTPException(404, "Task not found")
+    return task
+
+@app.post("/api/agent/tasks/{task_id}/cancel")
+def api_agent_task_cancel(task_id: int, request: Request):
+    identity, owner = _agent_owner(request)
+    with db() as conn:
+        task = orchestration.cancel(conn, owner, task_id)
+    if not task:
+        raise HTTPException(404, "Task not found")
+    return task
+
+@app.get("/api/admin/agent-operations")
+def api_admin_agent_operations(request: Request):
+    _require_platform_admin(request)
+    with db() as conn:
+        return orchestration.operations(conn)
+
+@app.get("/agent-workspace", response_class=HTMLResponse)
+def agent_workspace_page(request: Request, lang: str = "ar"):
+    identity = session_identity(request)
+    if not identity or orchestration.owner_for_identity(identity) is None:
+        return RedirectResponse("/company/login", status_code=303)
+    ar = lang != "en"
+    title = "مساحة وكلاء الأعمال" if ar else "AI Agent Workspace"
+    note = ("صف هدف العمل. ستخطط المنصة وتطلب موافقتك قبل أي تنفيذ."
+            if ar else
+            "Describe the business objective. The platform plans first and asks approval before execution.")
+    return HTMLResponse(f"""<!doctype html><html lang="{'ar' if ar else 'en'}"
+dir="{'rtl' if ar else 'ltr'}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} | Saudi Business AI</title><style>
+body{{font-family:Tahoma,Arial,sans-serif;background:#090F1E;color:#F8FAFC;margin:0}}
+main{{max-width:960px;margin:auto;padding:24px}}textarea,input,button{{padding:12px;margin:6px;border-radius:9px}}
+textarea{{width:100%;min-height:150px;box-sizing:border-box}}.card{{background:#111827;border:1px solid #24324d;border-radius:14px;padding:16px;margin:12px 0}}
+pre{{white-space:pre-wrap;word-break:break-word}}a{{color:#60A5FA}}</style></head>
+<body><main><a href="/">Saudi Business AI</a><h1>{title}</h1><p>{note}</p>
+<form id="f" class="card"><input name="title" maxlength="160" placeholder="Title / العنوان">
+<textarea name="request_text" required minlength="10" maxlength="8000"
+placeholder="Engineering, network, security or business request / طلب هندسي أو تجاري"></textarea>
+<button>{'إنشاء مهمة' if ar else 'Create task'}</button></form>
+<div id="tasks"></div><pre id="out" aria-live="polite"></pre></main><script>
+const out=document.getElementById('out'),tasks=document.getElementById('tasks');
+function esc(v){{const d=document.createElement('div');d.textContent=String(v??'');return d.innerHTML}}
+async function load(){{const d=await (await fetch('/api/agent/tasks')).json();
+tasks.innerHTML=d.tasks.map(t=>`<section class="card"><b>#${{t.id}} ${{esc(t.title)}}</b>
+<p>${{esc(t.status)}} · ${{esc(t.current_step)}}</p>
+${{t.status==='awaiting_approval'?`<button onclick="decide(${{t.id}},true)">Approve</button>
+<button onclick="decide(${{t.id}},false)">Reject</button>`:''}}</section>`).join('')}}
+async function decide(id,approve){{const r=await fetch(`/api/agent/tasks/${{id}}/approval`,
+{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{approve}})}});
+out.textContent=JSON.stringify(await r.json(),null,2);load()}}
+document.getElementById('f').onsubmit=async e=>{{e.preventDefault();
+const body=Object.fromEntries(new FormData(e.target));body.language='{ 'ar' if ar else 'en'}';
+body.idempotency_key='web-'+Date.now()+'-'+Math.random().toString(16).slice(2);
+const r=await fetch('/api/agent/tasks',{{method:'POST',headers:{{'Content-Type':'application/json'}},
+body:JSON.stringify(body)}});out.textContent=JSON.stringify(await r.json(),null,2);load()}};
+load();</script></body></html>""")
 
 @app.get("/api/tools/automation/rules")
 def api_automation_rules(request: Request):
