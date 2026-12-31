@@ -238,3 +238,20 @@ cross-site write), `404` (not found / not visible to tenant), `429`
 (rate limited) and `503` (database unavailable on health). Payment
 errors carry machine-readable codes (e.g. `provider_not_configured`,
 `webhook_unauthorized` → `401`).
+
+## Agent orchestration (local, unreleased)
+- `POST /api/agent/tasks` — authenticated owner-scoped task creation;
+  idempotency key required.
+- `GET /api/agent/tasks`, `GET /api/agent/tasks/{id}`
+- `POST /api/agent/tasks/{id}/clarify`
+- `POST /api/agent/tasks/{id}/approval` — approve/reject internal execution.
+- `POST /api/agent/tasks/{id}/cancel`
+- `POST /api/agent/knowledge` — create owner-scoped knowledge with source.
+- `GET /api/agent/knowledge?q=` — list/search only the caller's knowledge.
+- `DELETE /api/agent/knowledge/{id}` — delete only the caller's entry.
+- `GET /api/admin/agent-operations` — platform admin only; supports
+  `status`, `owner_type`, `agent`, `error`, `date_from`, `date_to`.
+  Token/cost fields are `null` until provider usage tracking exists.
+- `GET /agent-workspace` — authenticated Arabic/English workspace with
+  task details, clarification, approval/rejection, cancellation and
+  knowledge management.
