@@ -1,4 +1,4 @@
-"""Premium Dark UI/UX design system.
+"""Graphite/sand/signal-teal operations design system.
 
 Design-pattern adaptation (no React dependency): Magic UI-inspired
 progress/copy affordances, Motion-style staged transitions,
@@ -209,6 +209,61 @@ button:hover::before,.btn:hover::before,button:focus-visible::before,.btn:focus-
  button::before,.btn::before{display:none}
  .pd-links a,.pd-footer a,.pd-sidebar a{transition:none}
 }
+
+/* Ultimate redesign: graphite / sand / signal-teal operations identity.
+   Deliberately not a purple-blue SaaS template: flat surfaces, blueprint
+   grid, squared geometry, tabular data, one restrained signal color. */
+:root{
+ --pd-bg:#0C0F0D;--pd-card:#141815;--pd-surface:#1A1F1B;--pd-primary:#0F766E;
+ --pd-sky:#2DD4BF;--pd-text:#F4F1E8;--pd-muted:#B8B4A6;--pd-border:#2E352F;
+ --pd-success:#4ADE80;--pd-error:#FB7185;--pd-warning:#FBBF24;
+ --pd-sand:#D6C48F;--pd-radius:8px;--pd-radius-sm:6px;
+ --pd-shadow:0 10px 28px rgba(0,0,0,.32);
+}
+body{background:
+ linear-gradient(rgba(214,196,143,.035) 1px,transparent 1px),
+ linear-gradient(90deg,rgba(214,196,143,.035) 1px,transparent 1px),
+ var(--pd-bg)!important;background-size:44px 44px,44px 44px,auto!important}
+body[data-sky]{background:
+ linear-gradient(rgba(214,196,143,.035) 1px,transparent 1px),
+ linear-gradient(90deg,rgba(214,196,143,.035) 1px,transparent 1px),
+ var(--pd-bg)!important;background-size:44px 44px,44px 44px,auto!important}
+.card,form,section.card,.row,.lead,.stat,.svc,.detail{
+ background:var(--pd-card)!important;border:1px solid var(--pd-border)!important;
+ border-radius:var(--pd-radius)!important;box-shadow:none}
+.card:hover,.row:hover,.lead:hover{transform:none;border-color:rgba(45,212,191,.55)!important}
+.hero{background:#101511!important;border:1px solid var(--pd-border)!important;
+ border-inline-start:4px solid var(--pd-sand)!important;border-radius:8px!important;box-shadow:none}
+.hero::before{background:linear-gradient(90deg,transparent,rgba(45,212,191,.07),transparent)}
+.hero h1{font-size:clamp(27px,4.4vw,42px);letter-spacing:0}
+.brand{background:none!important;color:var(--pd-text)!important;-webkit-text-fill-color:currentColor}
+button,.btn{background:var(--pd-primary)!important;border:1px solid #14B8A6!important;
+ border-radius:6px!important;color:#ECFDF5!important}
+button:hover,.btn:hover{filter:brightness(1.12)}
+.pd-btn-ghost{background:transparent!important;color:var(--pd-text)!important}
+input,textarea,select{background:#0E120F!important;border-radius:6px!important}
+.pd-nav{background:rgba(12,15,13,.94);border-bottom:1px solid var(--pd-border)}
+.pd-logo-mark{background:var(--pd-sand);color:#141815;border-radius:6px}
+.pd-cta{background:var(--pd-primary)!important;border-radius:6px!important}
+.pd-feature,.pd-sky,details.pd-faq{background:var(--pd-card);border-radius:8px}
+.pd-icon{background:rgba(45,212,191,.1);border-color:rgba(45,212,191,.35);border-radius:6px;color:var(--pd-sky)}
+.pd-step::before{background:var(--pd-sand);color:#141815;border-radius:6px}
+.tag,.pill{border-radius:4px;background:#0E120F!important}
+.pd-sidebar{background:#0E120F;border-inline-end:1px solid var(--pd-border)}
+.pd-sidebar a{border-radius:6px}
+.pd-menu,.pd-modal,.pd-toast{border-radius:8px}
+h1,h2,h3{letter-spacing:0}
+.ops-shell{max-width:1180px;margin:auto;padding:28px 18px 48px}
+.ops-head{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;
+ border-bottom:1px solid var(--pd-border);padding-bottom:20px;margin-bottom:20px}
+.ops-head nav{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-start}
+.ops-kicker{color:var(--pd-sand);font-size:12px;font-weight:800;letter-spacing:.14em}
+.ops-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:16px 0}
+.ops-agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px}
+.ops-agent{border:1px solid var(--pd-border);border-radius:8px;padding:16px;background:#101511}
+.ops-agent select{margin-inline-start:8px}
+@media(max-width:640px){.ops-shell{padding:18px 12px 36px}.ops-head{display:block}
+ .ops-head nav{margin-top:14px}.ops-grid{grid-template-columns:repeat(2,1fr)}}
 </style>
 """
 

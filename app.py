@@ -26,6 +26,7 @@ import tenancy  # noqa: E402
 import payments  # noqa: E402
 import platform_features  # noqa: E402
 import orchestration  # noqa: E402
+import platform_ops  # noqa: E402
 from ui_design import inject_design  # noqa: E402
 DB_PATH = Path(os.getenv("DATABASE_PATH", APP_DIR / "leads.db"))
 
@@ -142,7 +143,7 @@ def db(_ensure_schema: bool = True):
 # payments.py / platform_features.py change. A database already at
 # this version skips every CREATE/ALTER/seed on cold start: one
 # indexed lookup instead of hundreds of round-trips to Neon.
-SCHEMA_VERSION = "2027-01-01-orchestration-v2"
+SCHEMA_VERSION = "2027-01-01-platform-ops-v4"
 _DB_READY_KEYS: set[str] = set()
 _DB_INIT_LOCK = threading.Lock()
 _CONSULTATION_READY_KEYS: set[str] = set()
@@ -156,6 +157,7 @@ def _mark_db_ready(*keys: str) -> None:
             payments.mark_initialized(key)
             platform_features.mark_initialized(key)
             orchestration.mark_initialized(key)
+            platform_ops.mark_initialized(key)
             _CONSULTATION_READY_KEYS.add(key)
 
 
@@ -232,6 +234,7 @@ def init_db(force: bool = False) -> None:
             payments.init_payments(conn, force=True)
             platform_features.init_platform_features(conn, force=True)
             orchestration.init_orchestration(conn, force=True)
+            platform_ops.init_platform_ops(conn, force=True)
             _init_consultation_followups(conn, _cache=False)
             conn.execute_script([
                 "CREATE INDEX IF NOT EXISTS idx_leads_created ON leads(created_at)",
@@ -545,6 +548,11 @@ async def company_register(request: Request):
             password=form.get("password",""),
             specialties=form.getlist("specialties"),
             cities=form.getlist("cities"))
+        if company_id is not None:
+            _record_platform_event(
+                conn, "provider_registered", entity_type="company",
+                entity_id=company_id, summary="Provider registered; verification review required.",
+                idempotency_key=f"provider_registered:{company_id}", actor="registration")
     if company_id is None:
         # Generic error: never reveals whether the email exists.
         return HTMLResponse(_company_form_page("/company/register", error=True), status_code=400)
@@ -866,6 +874,13 @@ def _require_platform_admin(request):
     if identity["role"]!="platform_admin":
         raise HTTPException(403, "Forbidden")
     return identity
+
+def _record_platform_event(conn, event_type, **kwargs):
+    """Best-effort operational event; never breaks the business flow."""
+    try:
+        return platform_ops.record_event(conn, event_type, **kwargs)
+    except Exception:
+        return None
 
 @app.get("/api/admin/dashboard")
 def api_admin_dashboard(request: Request):
@@ -1868,6 +1883,13 @@ def create_lead(payload: LeadCreate, request: Request):
             distribution = tenancy.distribute_lead(conn, lead_id)
         except Exception:
             pass  # distribution failure never loses the request
+        _record_platform_event(
+            conn, "business_request_created", entity_type="lead",
+            entity_id=lead_id,
+            summary=f"{payload.request_type} request in {city_slug or 'unspecified city'}; category {category}.",
+            payload={"request_type": payload.request_type, "city": city_slug,
+                     "category": category, "consent_given": consent},
+            idempotency_key=f"business_request_created:{lead_id}", actor="intake")
         row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
     result = row_to_lead(row)
     assigned_count = len(distribution.get("assigned", []))
@@ -2126,6 +2148,7 @@ HTML = r'''<!doctype html>
 <input id="search" placeholder="ابحث بالاسم أو الخدمة أو الشركة…" data-i18n-ph="phSearch" oninput="load()" style="margin-bottom:12px"><div class="stats"><div class="stat"><strong id="total">0</strong><span data-i18n="total">كل الطلبات</span></div><div class="stat"><strong id="high">0</strong><span data-i18n="high">أولوية عالية</span></div><div class="stat"><strong id="open">0</strong><span data-i18n="open">طلبات مفتوحة</span></div><div class="stat"><strong id="visits">0</strong><span data-i18n="visits">زوار الموقع</span></div></div><div id="leads"><div class="empty" data-i18n="empty">لا توجد طلبات بعد. أضف أول طلب لتجربة النظام.</div></div></div></section>
 
 
+<section class="card" style="margin-top:18px"><h2>عمليات وكلاء حقيقية، بموافقة بشرية</h2><p>تستقبل المنصة الطلب، تحلله، تحدد المعلومات الناقصة، تجهز نطاق عمل أولياً، تطابق المزودين من بيانات موثقة، ثم تتوقف عند موافقتك قبل أي تنفيذ. كل خطوة مسجلة وقابلة للتتبع.</p><p dir="ltr" lang="en">Real agent operations with human approval: analysis, missing-information detection, preliminary scope, explainable provider matching, then execution only after approval.</p><div class="actions"><a class="btn" href="/agent-workspace">مساحة الوكلاء</a><a class="btn" href="/consultation">استشارة ذكية</a><a class="btn" href="/company/register">تسجيل شركة مزودة</a></div></section>
 <section class="card" style="margin-top:18px"><h2 data-i18n="how">كيف يعمل؟</h2><div class="services"><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how1">1️⃣ العميل يرسل طلبه</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how2">2️⃣ نصنفه تلقائياً</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how3">3️⃣ يصل إلى الشركة جاهزاً</div><div class="svc" style="background:#f7f9fc;color:#172033" data-i18n="how4">4️⃣ تراجع الإدارة الطلب وتتابع حالته</div></div></section>
 <section class="card" style="margin-top:18px"><h2 data-i18n="faq">أسئلة شائعة</h2><p data-i18n="faq1">هل التجربة مجانية؟ نعم أسبوع بدون التزام.</p><p data-i18n="faq2">لمن المنصة؟ للزوار والعملاء مجاناً، وللشركات مقدمة الخدمة بالاشتراك.</p><p data-i18n="faq3">كيف أبدأ؟ ابدأ الاستشارة الذكية أو قدم طلب خدمة من داخل الموقع.</p></section>
 <section class="card" style="margin-top:18px"><h2 data-i18n="plans">خطط الاشتراك للشركات</h2><div class="services"><div class="svc" style="background:#eaf7f0;color:#172033"><b data-i18n="planFreeT">تجربة مجانية</b><br><span data-i18n="planFree1">أسبوع كامل</span><br><span data-i18n="planFree2">بدون التزام</span></div><div class="svc" style="background:#eaf4ff;color:#172033"><b data-i18n="planBasicT">الأساسية</b><br><span data-i18n="planBasic1">149 ريالاً شهرياً أو 1,490 سنوياً</span><br><span data-i18n="planBasic2">50 طلباً · 3 مستخدمين · مدينتان · تخصصان</span></div><div class="svc" style="background:#fff4e5;color:#172033"><b data-i18n="planProT">الأعمال</b><br><span data-i18n="planPro1">349 ريالاً شهرياً أو 3,490 سنوياً</span><br><span data-i18n="planPro2">200 طلب · 10 مستخدمين · 5 مدن · 4 تخصصات</span></div><div class="svc" style="background:#f3e8ff;color:#172033"><b data-i18n="planEntT">المؤسسات</b><br><span data-i18n="planEnt1">799 ريالاً شهرياً أو 7,990 سنوياً</span><br><span data-i18n="planEnt2">1,000 طلب · 25 مستخدماً · كل المملكة والتخصصات</span></div></div><p class="note" data-i18n="plansNote">الخطط معتمدة ومفعلة: الأساسية 149 ريالاً شهرياً، والأعمال 349، والمؤسسات 799؛ السنوي بسعر عشرة أشهر، ولم يحسم شمول ضريبة القيمة المضافة.</p></section>
@@ -2481,6 +2504,12 @@ def customer_register(request: Request, name: str = Form(...), email: str = Form
         tenancy.init_tenancy(conn)
         customer_id = tenancy.register_customer(
             conn, name=name, email=email, phone=phone, password=password)
+        if customer_id is not None:
+            _record_platform_event(
+                conn, "customer_registered", entity_type="customer",
+                entity_id=customer_id, summary="Customer registered.",
+                idempotency_key=f"customer_registered:{customer_id}",
+                actor="registration")
     if customer_id is None:
         return HTMLResponse(_customer_page("register", lang, error=True), status_code=400)
     return RedirectResponse(f"/customer/login?lang={lang}&registered=1", status_code=303)
@@ -2818,12 +2847,15 @@ class AgentTaskCreate(BaseModel):
     language: Literal["ar", "en", "zh"] = "ar"
     lead_id: int | None = None
     idempotency_key: str = Field(min_length=8, max_length=160)
+    background: bool = False
 
 class AgentClarification(BaseModel):
     text: str = Field(min_length=2, max_length=2000)
+    background: bool = False
 
 class AgentApprovalDecision(BaseModel):
     approve: bool
+    background: bool = False
 
 class AgentKnowledgeCreate(BaseModel):
     title: str = Field(min_length=2, max_length=160)
@@ -2855,9 +2887,28 @@ def api_agent_task_create(payload: AgentTaskCreate, request: Request):
                 request_text=payload.request_text, language=payload.language,
                 lead_id=payload.lead_id,
                 idempotency_key=payload.idempotency_key,
-                analyzer=_agent_analyzer)
+                analyzer=_agent_analyzer, defer=payload.background)
         except ValueError as exc:
             raise HTTPException(422, str(exc))
+        if created:
+            _record_platform_event(
+                conn, "business_request_created", entity_type="agent_task",
+                entity_id=task["id"], summary=f"Agent task status {task['status']}.",
+                payload={"status": task["status"], "owner_type": owner[0]},
+                idempotency_key=f"agent_task_created:{task['id']}",
+                actor=f"{owner[0]}:{owner[1]}")
+            if task["status"] == "awaiting_approval":
+                _record_platform_event(
+                    conn, "approval_submitted", entity_type="agent_task",
+                    entity_id=task["id"], summary="Agent task awaits human approval.",
+                    idempotency_key=f"approval_submitted:{task['id']}",
+                    actor="orchestrator")
+            if task["status"] == "clarification_required":
+                _record_platform_event(
+                    conn, "missing_information", entity_type="agent_task",
+                    entity_id=task["id"], summary="Agent task needs clarification.",
+                    idempotency_key=f"missing_information:{task['id']}",
+                    actor="orchestrator")
     return JSONResponse(task, status_code=201 if created else 200)
 
 @app.get("/api/agent/tasks")
@@ -2886,7 +2937,8 @@ def api_agent_task_clarify(task_id: int, payload: AgentClarification,
     with db() as conn:
         try:
             task = orchestration.clarify(
-                conn, owner, task_id, payload.text, _agent_analyzer)
+                conn, owner, task_id, payload.text, _agent_analyzer,
+                defer=payload.background)
         except ValueError as exc:
             raise HTTPException(409, str(exc))
     if not task:
@@ -2901,9 +2953,16 @@ def api_agent_task_approval(task_id: int, payload: AgentApprovalDecision,
         try:
             task = orchestration.decide_approval(
                 conn, owner, task_id, approve=payload.approve,
-                actor=f"{owner[0]}:{owner[1]}")
+                actor=f"{owner[0]}:{owner[1]}", analyzer=_agent_analyzer,
+                defer=payload.background)
         except ValueError as exc:
             raise HTTPException(409, str(exc))
+        if task and not payload.approve:
+            _record_platform_event(
+                conn, "approval_rejected", entity_type="agent_task",
+                entity_id=task_id, summary="Human rejected the proposed agent action.",
+                idempotency_key=f"approval_rejected:{task_id}",
+                actor=f"{owner[0]}:{owner[1]}")
     if not task:
         raise HTTPException(404, "Task not found")
     return task
@@ -2924,9 +2983,16 @@ def api_agent_knowledge_create(payload: AgentKnowledgeCreate, request: Request):
         raise HTTPException(429, "Too many knowledge entries")
     with db() as conn:
         try:
-            return orchestration.create_knowledge(
+            item = orchestration.create_knowledge(
                 conn, owner, title=payload.title, body=payload.body,
                 source_url=payload.source_url, tags=payload.tags)
+            _record_platform_event(
+                conn, "knowledge_updated", entity_type="agent_knowledge",
+                entity_id=item["id"], summary="Owner knowledge item created.",
+                payload={"owner_type": owner[0]},
+                idempotency_key=f"knowledge_created:{item['id']}",
+                actor=f"{owner[0]}:{owner[1]}")
+            return item
         except ValueError as exc:
             raise HTTPException(422, str(exc))
 
@@ -2954,6 +3020,114 @@ def api_admin_agent_operations(request: Request, status: str = "",
         return orchestration.operations(
             conn, status=status, owner_type=owner_type, agent=agent,
             error=error, date_from=date_from, date_to=date_to)
+
+@app.post("/api/admin/agent-worker/run-once")
+def api_admin_agent_worker_run_once(request: Request):
+    _require_platform_admin(request)
+    with db() as conn:
+        result = orchestration.run_job(
+            conn, _agent_analyzer, worker_id="admin-run-once")
+    if not result:
+        return {"ran": False, "job": None}
+    return {"ran": True, "job": result["job"],
+            "task_id": result["task"]["id"] if result["task"] else None,
+            "error": result["error"]}
+
+
+@app.get("/api/admin/platform-operations")
+def api_admin_platform_operations(request: Request):
+    _require_platform_admin(request)
+    with db() as conn:
+        return platform_ops.snapshot(conn)
+
+@app.post("/api/admin/platform-operations/agents/{agent}/control")
+def api_admin_platform_agent_control(agent: str, payload: dict, request: Request):
+    _require_platform_admin(request)
+    with db() as conn:
+        try:
+            return platform_ops.set_control(
+                conn, agent, paused=payload.get("paused"),
+                autonomy_level=payload.get("autonomy_level"),
+                disabled_tools=payload.get("disabled_tools"),
+                actor="platform_admin")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+@app.post("/api/admin/platform-operations/events", status_code=201)
+def api_admin_platform_event(payload: dict, request: Request):
+    _require_platform_admin(request)
+    with db() as conn:
+        try:
+            return platform_ops.record_event(
+                conn, str(payload.get("event_type", "")),
+                entity_type=str(payload.get("entity_type", "")),
+                entity_id=str(payload.get("entity_id", "")),
+                summary=str(payload.get("summary", ""))[:500],
+                payload=payload.get("payload") or {},
+                idempotency_key=payload.get("idempotency_key"),
+                actor="platform_admin")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
+
+@app.get("/admin/operations", response_class=HTMLResponse)
+def admin_operations_page(request: Request, lang: str = "ar"):
+    identity = session_identity(request)
+    if not identity or identity.get("role") != "platform_admin":
+        return RedirectResponse("/login", status_code=303)
+    ar = lang != "en"
+    title = "مركز قيادة عمليات المنصة" if ar else "Platform Operations Command Center"
+    return HTMLResponse(f"""<!doctype html><html lang="{'ar' if ar else 'en'}"
+dir="{'rtl' if ar else 'ltr'}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} | Saudi Business AI</title></head><body>
+<main class="wrap ops-shell"><header class="ops-head"><div>
+<p class="ops-kicker">SAUDI BUSINESS AI · OPERATIONS</p><h1>{title}</h1>
+<p>{'وكلاء يراقبون ويوصون ويجهزون. الإجراءات الحساسة بموافقة بشرية صريحة.' if ar else 'Agents observe, recommend and prepare. Sensitive actions require explicit human approval.'}</p></div>
+<nav><a class="btn" href="/admin/dashboard">{'لوحة الإدارة' if ar else 'Admin dashboard'}</a>
+<a class="btn" href="/agent-workspace?lang={'ar' if ar else 'en'}">{'مساحة الوكلاء' if ar else 'Agent workspace'}</a>
+<a class="btn" href="/admin/operations?lang={'en' if ar else 'ar'}">{'English' if ar else 'العربية'}</a></nav></header>
+<section id="alerts" aria-live="polite"></section>
+<section class="ops-grid" id="metrics"></section>
+<section class="card"><h2>{'الوكلاء وحدود الاستقلالية' if ar else 'Agents and autonomy limits'}</h2>
+<div id="agents" class="ops-agents"></div></section>
+<section class="card"><h2>{'أحدث الأحداث والتوصيات' if ar else 'Latest events and recommendations'}</h2>
+<div id="events"></div></section>
+<section class="card"><h2>{'الحواجز الأمنية' if ar else 'Guardrails'}</h2><ul id="guardrails"></ul>
+<p id="usage"></p></section></main><script>
+const ar={str(ar).lower()};
+function esc(v){{const d=document.createElement('div');d.textContent=String(v??'');return d.innerHTML}}
+async function load(){{const r=await fetch('/api/admin/platform-operations');
+if(!r.ok){{document.getElementById('alerts').textContent='HTTP '+r.status;return}}
+const d=await r.json(),m=d.measured;
+document.getElementById('alerts').innerHTML=d.alerts.map(a=>
+`<div class="warn">${{esc(a.severity)}} · ${{esc(a.code)}} · ${{esc(a.count)}}</div>`).join('');
+const cards=[[ar?'الطلبات':'Requests',m.leads],[ar?'الشركات':'Companies',m.companies],
+[ar?'العملاء':'Customers',m.customers],[ar?'موافقات معلقة':'Pending approvals',m.pending_approvals],
+[ar?'مهام متأخرة':'Stalled tasks',m.stalled_agent_tasks],
+[ar?'عناصر معرفة':'Knowledge items',m.knowledge_items]];
+document.getElementById('metrics').innerHTML=cards.map(c=>
+`<article class="stat"><strong>${{esc(c[1]??'—')}}</strong><span>${{esc(c[0])}}</span></article>`).join('');
+document.getElementById('agents').innerHTML=d.agents.map(a=>`<article class="ops-agent">
+<h3>${{esc(ar?a.name_ar:a.name_en)}}</h3><p>${{esc(a.responsibility)}}</p>
+<p><span class="tag">${{a.paused?(ar?'متوقف':'Paused'):(ar?'نشط':'Active')}}</span>
+<span class="tag">${{ar?'الاستقلالية':'Autonomy'}} ${{a.autonomy_level}}/${{a.max_autonomy}}</span></p>
+<p class="meta">${{esc(a.tools.join(' · '))}}</p>
+<label>${{ar?'مستوى الاستقلالية':'Autonomy level'}}
+<select id="level-${{a.agent}}">${{Array.from({{length:a.max_autonomy+1}},(_,i)=>
+`<option value="${{i}}" ${{i===a.autonomy_level?'selected':''}}>${{i}}</option>`).join('')}}</select></label>
+<button onclick="control('${{a.agent}}',${{!a.paused}})">${{a.paused?(ar?'استئناف':'Resume'):(ar?'إيقاف مؤقت':'Pause')}}</button>
+<button onclick="control('${{a.agent}}',${{a.paused}})">${{ar?'حفظ المستوى':'Save level'}}</button></article>`).join('');
+document.getElementById('events').innerHTML=d.events.length?d.events.map(e=>
+`<article class="lead"><b>${{esc(e.event_type)}}</b> · ${{esc(e.agent)}} · ${{esc(e.status)}}
+<p>${{esc(e.summary)}}</p><p class="meta">${{esc(e.recommendation)}} · ${{esc(e.created_at)}}</p></article>`).join('')
+:`<p>${{ar?'لا أحداث مسجلة بعد.':'No events recorded yet.'}}</p>`;
+document.getElementById('guardrails').innerHTML=d.guardrails.map(g=>`<li>${{esc(g)}}</li>`).join('');
+document.getElementById('usage').textContent=(ar?'استهلاك الرموز والتكلفة: غير متاح موثوقاً بعد (null).':'Token usage and cost: no reliable accounting yet (null).');}}
+async function control(agent,paused){{const level=Number(document.getElementById('level-'+agent).value);
+await fetch('/api/admin/platform-operations/agents/'+agent+'/control',
+{{method:'POST',headers:{{'Content-Type':'application/json'}},
+body:JSON.stringify({{paused,autonomy_level:level}})}});load();}}
+load();</script></body></html>""")
 
 @app.get("/agent-workspace", response_class=HTMLResponse)
 def agent_workspace_page(request: Request, lang: str = "ar"):
